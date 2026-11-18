@@ -22,7 +22,8 @@ Set these on the API service:
 - `REFRESH_TOKEN_MAX_AGE=604800000`
 - `CLIENT_URL=https://<your-vercel-domain>`
 - `CORS_ORIGINS=https://<your-custom-domain>,http://localhost:3000` (optional)
-- `EMAIL_USER`, `EMAIL_PASS`
+- `RESEND_API_KEY` (create a project API key in Resend; keep it in Render environment settings)
+- `RESEND_FROM=Faraz Shafi <no-reply@auth.farazshafi.site>` (use a sender on a domain verified in Resend)
 - `GEMINI_API_KEY`
 - `CLOUDINARY_API_KEY`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_SECRET`
 - `RAZORPAY_KEY_ID`, `RAZORPAY_SECRET_ID`
