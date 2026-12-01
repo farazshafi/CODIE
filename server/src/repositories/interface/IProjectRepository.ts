@@ -10,6 +10,7 @@ export interface IProjectRepository extends IBaseRepository<IProject> {
     findProjectByUserId(userId: string): Promise<IProject[]>;
     findProjectByRoomId(roomId: string): Promise<string | null>;
     updateCode(projectId: string, code: string): Promise<IProject>;
+    setCollaborationEnabled(projectId: string, enabled: boolean): Promise<IProject | null>;
     getProjectByIds(ids: string[]): Promise<IProject[]>;
     getProjectsByYear(year: number): Promise<{ month: string, projects: number }[]>;
     getMontlyDataForGraphOverview(year: number): Promise<{ _id: number; count: number; }[]>;

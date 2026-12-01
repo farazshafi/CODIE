@@ -41,7 +41,7 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
     }
 
     return (
-        <SocketProvider userId={user?.id}>
+        <SocketProvider userId={user?.id} token={user?.token}>
             <ToastWrapper />
             {children}
             <Toaster richColors />

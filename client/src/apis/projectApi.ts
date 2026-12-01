@@ -42,6 +42,11 @@ export const saveCodeApi = async (data: { projectId: string, code: string }) => 
     }
 }
 
+export const setProjectCollaborationApi = async (data: { projectId: string, enabled: boolean }) => {
+    const response = await API.put(`${API_BASE_URL}/collaboration/${data.projectId}`, { enabled: data.enabled });
+    return response.data;
+}
+
 export const getCodeApi = async (id: string) => {
     try {
         const response = await API.get(`${API_BASE_URL}/get_code/${id}`)

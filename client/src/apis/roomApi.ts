@@ -47,7 +47,7 @@ export const updateCollabratorRoleApi = async (data: { roomId: string, userId: s
     }
 }
 
-export const checkIsEligibleToEditApi = async (data: { roomId: string, userId: string }) => {
+export const checkIsEligibleToEditApi = async (data: { roomId: string }) => {
     try {
         const response = await API.post(`${API_BASE_URL}/ceck_permission_to_edit`, data)
         return response.data

@@ -4,10 +4,14 @@ import { CreateProjectType } from '../types/projectType';
 import { HttpError } from '../utils/HttpError';
 import { IProjectService } from './interface/IProjectService';
 import { IProject } from '../models/ProjectModel';
+import * as Y from 'yjs';
+import { CollaborationSnapshotModel } from '../models/CollaborationSnapshotModel';
+import { CollaborationUpdateModel } from '../models/CollaborationUpdateModel';
 import { IRoomRepository } from '../repositories/interface/IRoomRepository';
 import { ISubscriptionRepository } from '../repositories/interface/ISubscriptionRepository';
 import { IUserSubscriptionRepository } from '../repositories/interface/IUserSubscriptionRepository';
 import { IRoomService } from './interface/IRoomService';
+import redis from '../config/redis';
 import { IDiscoverRepository } from '../repositories/interface/IDiscoverRepository';
 import { logger } from '../utils/logger';
 
@@ -128,6 +132,7 @@ export class ProjectService implements IProjectService {
         try {
             const project = await this._projectRepository.findById(id);
             if (project) {
+                if (project.collaborationEnabled) throw new HttpError(409, "This project uses collaborative persistence. Save through the collaboration connection.");
                 return await this._projectRepository.updateCode(project.id, updatedCode);
             } else {
                 throw new HttpError(404, "Project not found");
@@ -139,6 +144,32 @@ export class ProjectService implements IProjectService {
             }
             throw new HttpError(500, "Failed to save code. Please try again.");
         }
+    }
+
+    async setCollaborationEnabled(id: string, enabled: boolean): Promise<IProject> {
+        const current = await this._projectRepository.findById(id);
+        if (!current) throw new HttpError(404, "Project not found");
+        if (!enabled && current.collaborationEnabled) {
+            // Stop new Yjs writes first, then allow the one-second persistence batches to land
+            // before materializing the durable document for the legacy editor/save path.
+            await this._projectRepository.setCollaborationEnabled(id, false);
+            await redis.del(`project:${id}:collaboration-enabled`);
+            await new Promise(resolve => setTimeout(resolve, 1100));
+            const doc = new Y.Doc();
+            const snapshot = await CollaborationSnapshotModel.findOne({ projectId: id }).lean();
+            if (snapshot?.state) Y.applyUpdate(doc, new Uint8Array(snapshot.state));
+            else if (current.projectCode) doc.getText("code").insert(0, current.projectCode);
+            const query = snapshot?.throughAt ? { projectId: id, createdAt: { $gt: snapshot.throughAt } } : { projectId: id };
+            const updates = await CollaborationUpdateModel.find(query).sort({ createdAt: 1, _id: 1 }).lean();
+            for (const row of updates) Y.applyUpdate(doc, new Uint8Array(row.update));
+            await this._projectRepository.updateCode(id, doc.getText("code").toString());
+            doc.destroy();
+            return (await this._projectRepository.findById(id))!;
+        }
+        const project = await this._projectRepository.setCollaborationEnabled(id, enabled);
+        if (!project) throw new HttpError(404, "Project not found");
+        await redis.del(`project:${id}:collaboration-enabled`);
+        return project;
     }
 
     async deleteProject(projectId: string): Promise<{ message: string }> {

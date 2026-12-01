@@ -2,7 +2,6 @@
 
 import React, { createContext, useContext, useCallback, useEffect, useState } from "react";
 import { useSocket } from "@/context/SocketContext";
-import { useUserStore } from "@/stores/userStore";
 import { useEditorStore } from "@/stores/editorStore";
 import { toast } from "sonner";
 
@@ -18,7 +17,6 @@ const OnlineUsersContext = createContext<OnlineUsersContextType>({
 
 export const OnlineUsersProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const { socket, isConnected } = useSocket();
-    const user = useUserStore((state) => state.user);
     const projectId = useEditorStore((state) => state.projectId);
     const [onlineUsers, setOnlineUsers] = useState<string[]>([]);
 
@@ -35,11 +33,9 @@ export const OnlineUsersProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }, []);
 
     useEffect(() => {
-        if (!socket || !user || !projectId) return;
+        if (!socket || !projectId) return;
 
         socket.emit("join-project", {
-            userId: user.id,
-            userName: user.name,
             projectId,
         });
 
@@ -56,7 +52,7 @@ export const OnlineUsersProvider: React.FC<{ children: React.ReactNode }> = ({ c
             socket.off("user-joined", handleUserJoin);
             socket.off("user-left", handleUserLeft);
         };
-    }, [socket, isConnected, user, projectId, handleOnlineUsers, handleUserJoin, handleUserLeft]);
+    }, [socket, isConnected, projectId, handleOnlineUsers, handleUserJoin, handleUserLeft]);
 
     return (
         <OnlineUsersContext.Provider value={{ onlineUsers, isConnected }}>

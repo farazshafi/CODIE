@@ -44,7 +44,7 @@ export class RoomRepositories extends BaseRepository<IRoom> implements IRoomRepo
         }
         return await Room.findOneAndUpdate(
             { projectId },
-            { $pull: { collaborators: { user: userId, role: "viewer" } } },
+            { $pull: { collaborators: { user: userId } } },
             { new: true }
         )
     }

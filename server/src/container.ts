@@ -61,6 +61,7 @@ import { CommentRepository } from './repositories/CommentRepository';
 import { CommentService } from './services/CommentService';
 import { CommentController } from './controllers/CommentController';
 import { AdminService } from './services/AdminService';
+import { SocketEventPublisher } from './sockets/SocketEventPublisher';
 
 
 
@@ -75,6 +76,7 @@ export const subscriptionRepository = new SubscriptionRepository(SubscriptionMod
 export const messageRepository = new MessageRepository(MessageModel)
 export const discoverRepository = new DiscoverRepository(DiscoverModel)
 export const onlineUserRepository = new OnlineUserRepository()
+export const socketEventPublisher = new SocketEventPublisher()
 export const userSocketRepository = new UserSocketRepository()
 export const userSubscriptionRepository = new UserSubscriptionRepository(UserSubscriptionModel)
 export const starredRepository = new StarredRepository(StarredModel)
@@ -105,7 +107,7 @@ export const adminService = new AdminService(discoverService, userService, roomS
 export const projectController = new ProjectController(projectService, roomService)
 export const userController = new UserController(userService, otpService, mailService)
 export const requestController = new RequestController(requestService)
-export const roomController = new RoomController(roomService)
+export const roomController = new RoomController(roomService, editorService, socketEventPublisher)
 export const invitationController = new InvitationController(invitationService)
 export const adminController = new AdminController(userService, projectService, paymentService, userSubscriptionService, roomService, adminService, discoverService)
 export const subscriptionController = new SubscriptionController(subscriptionService)

@@ -60,11 +60,7 @@ const EditorContent = () => {
         if (!socket || !projectId || !user) return
 
         return () => {
-            socket.emit("leave-project", {
-                userId: user.id,
-                projectId: projectId,
-                userName: user.name
-            })
+            socket.emit("leave-project")
             setProjectId(null)
             setRoomId(null)
             setContributionEnabled(false)

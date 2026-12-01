@@ -103,6 +103,24 @@ export class ProjectController {
     }
   };
 
+  setCollaborationEnabled = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      const { enabled } = req.body;
+      if (typeof enabled !== "boolean") {
+        res.status(HttpStatusCode.BAD_REQUEST).json({ message: "enabled must be a boolean" });
+        return;
+      }
+      const project = await this._projectService.getProjectById(id);
+      if (project.userId.toString() !== req.user.id) {
+        res.status(HttpStatusCode.FORBIDDEN).json({ message: "Only the project owner can change collaboration mode" });
+        return;
+      }
+      const updated = await this._projectService.setCollaborationEnabled(id, enabled);
+      res.status(HttpStatusCode.OK).json({ success: true, data: updated });
+    } catch (err) { next(err); }
+  };
+
   getUsedLangauges = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const {userId} = req.params

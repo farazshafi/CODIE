@@ -5,16 +5,23 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { UserSocketRepository } from './repositories/UserSocketRepository';
 import { OnlineUserRepository } from './repositories/OnlineUserRepository';
 import { EditorEvents } from './events/EditorEvents';
+import { YjsCollaborationEvents } from './events/YjsCollaborationEvents';
+import { YjsAwarenessEvents } from './events/YjsAwarenessEvents';
+import { CollaborationDocumentManager } from './CollaborationDocumentManager';
 import { InvitationEvents } from './events/InvitationEvents';
 import { MessageEvents } from './events/MessageEvents';
 import { RequestEvents } from './events/RequestEvents';
 import { UserEvents } from './events/UserEvents';
 import { WebRTCEvents } from './events/WebRTCEvents';
-import { editorService, roomSocketService, messageService, userSocketService, userSocketRepository, onlineUserRepository } from '../container';
+import { editorService, roomSocketService, messageService, userSocketService, userSocketRepository, onlineUserRepository, socketEventPublisher, userService, projectRepository } from '../container';
 import { IEventHandler } from './events/EventHandler';
 import redis from '../config/redis';
 import { logger } from '../utils/logger';
 import { getAllowedOrigins, isOriginAllowed } from '../config/origins';
+import jwt from 'jsonwebtoken';
+import { ENV } from '../config/env';
+
+type AccessTokenPayload = jwt.JwtPayload & { id?: string };
 
 export class SocketManager {
     private io: Server;
@@ -36,6 +43,7 @@ export class SocketManager {
                 credentials: true
             }
         });
+        socketEventPublisher.attach(this.io);
 
         try {
             const pubClient = redis.duplicate();
@@ -53,20 +61,40 @@ export class SocketManager {
         this._userSocketRepository = userSocketRepository;
         this._onlineUserRepository = onlineUserRepository;
 
+        const collaborationDocuments = new CollaborationDocumentManager(projectRepository);
+        collaborationDocuments.start(this.io);
         this._eventHandlers = [
-            new EditorEvents(this.io, editorService, this._userSocketRepository, this._onlineUserRepository),
+            new EditorEvents(editorService),
+            new YjsCollaborationEvents(editorService, collaborationDocuments),
+            new YjsAwarenessEvents(editorService, collaborationDocuments),
             new InvitationEvents(this.io, roomSocketService, this._userSocketRepository),
             new MessageEvents(this.io, messageService),
             new RequestEvents(this.io, roomSocketService, this._userSocketRepository),
             new UserEvents(this.io, userSocketService, this._userSocketRepository),
             new WebRTCEvents(this.io)
         ];
-        this.io.use((socket, next) => {
-            const userId = (socket.handshake.auth?.token as string) || (socket.handshake.query?.userId as string);
-            if (userId && typeof userId === "string" && userId !== "undefined") {
-                socket.data.userId = userId;
+        this.io.use(async (socket, next) => {
+            try {
+                const token = socket.handshake.auth?.token;
+                if (typeof token !== 'string' || !token) {
+                    return next(new Error('Authentication required'));
+                }
+
+                const payload = jwt.verify(token, ENV.ACCESS_TOKEN_SECRET) as AccessTokenPayload;
+                if (!payload.id) return next(new Error('Invalid access token'));
+
+                const blacklisted = await redis.get(`blacklist:${token}`);
+                if (blacklisted) return next(new Error('Access token revoked'));
+
+                const user = await userService.findUserById(payload.id);
+                if (!user || user.isBlocked) return next(new Error('User is not allowed to connect'));
+
+                socket.data.userId = payload.id.toString();
+                socket.data.userName = user.name;
+                next();
+            } catch {
+                next(new Error('Invalid or expired access token'));
             }
-            next();
         });
     }
 
@@ -80,14 +108,6 @@ export class SocketManager {
                 await this._userSocketRepository.add(initialUserId, socket.id);
                 logger.info({ userId: initialUserId, socketId: socket.id }, "User auto-registered and joined user room via auth handshake");
             }
-
-            socket.on('register-user', async (userId: string) => {
-                if (!userId || userId === "undefined") return;
-                socket.data.userId = userId;
-                socket.join(`user:${userId}`);
-                await this._userSocketRepository.add(userId, socket.id);
-                logger.info({ userId, socketId: socket.id }, "User registered and joined user room");
-            });
 
             this._eventHandlers.forEach(handler => handler.register(socket));
 

@@ -18,7 +18,7 @@
     "seed:comment": "ts-node --transpile-only src/seed/commentSeed.ts",
     "seed:payment": "ts-node --transpile-only src/seed/paymentSeed.ts",
     "seed:starred": "ts-node --transpile-only src/seed/starredSeed.ts",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "tsx --test src/sockets/collaboration.test.ts src/sockets/collaboration.socket.test.ts"
   },
   "keywords": [],
   "author": "",
@@ -33,6 +33,7 @@
     "@types/pino": "^7.0.4",
     "eslint": "^9.23.0",
     "globals": "^16.0.0",
+    "socket.io-client": "^4.8.4",
     "ts-node": "^10.9.2",
     "ts-node-dev": "^2.0.0",
     "tsx": "^4.19.3",
@@ -58,6 +59,7 @@
     "ioredis": "^5.7.0",
     "json2csv": "^6.0.0-alpha.2",
     "jsonwebtoken": "^9.0.2",
+    "lib0": "^0.2.120",
     "mongodb": "^6.15.0",
     "mongoose": "^8.13.1",
     "multer": "^2.4.0",
@@ -69,6 +71,8 @@
     "redis": "^4.7.0",
     "socket.io": "^4.8.1",
     "tsc-watch": "^6.2.1",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33",
     "zod": "^3.24.2"
   }
 }

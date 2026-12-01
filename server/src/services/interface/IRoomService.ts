@@ -6,8 +6,8 @@ import { ContributorSummary, IRecentContributedProject } from "../../types/roomT
 export interface IRoomService {
     createRoom(projectId: string, ownerId: string): Promise<IRoom>;
     getRoomByProjectId(projectId: string): Promise<IRoom>;
-    updateCollabratorRole(roomId: string, userId: string, role: "viewer" | "editor"): Promise<IRoom>
-    removeContributer(userId: string, projectId: string): Promise<IRoom>;
+    updateCollabratorRole(roomId: string, userId: string, role: "viewer" | "editor", actorId: string): Promise<IRoom>
+    removeContributer(userId: string, projectId: string, actorId: string): Promise<IRoom>;
     getContributedProjectsDetailsByUserId(userId: string): Promise<{
         projects: IRoom[],
         percentage: number,

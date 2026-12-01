@@ -1,7 +1,7 @@
 import { getContributersApi, updateCollabratorRoleApi } from '@/apis/roomApi';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useSocket } from '@/context/SocketContext';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useMutationHook } from '@/hooks/useMutationHook';
 import { useOnlineUsers } from '@/hooks/useOnlineUsers';
 import { useEditorStore } from '@/stores/editorStore';
@@ -71,12 +71,6 @@ const Contributers: React.FC<ContributersProps> = ({ ownerId, isModal = false })
         onSuccess(data, variables) {
             if (!variables) return
             getContributers(projectId as string)
-
-            socket?.emit("notify-role-change", {
-                userId: variables.userId,
-                role: variables.role,
-                projectId,
-            });
         },
     })
 

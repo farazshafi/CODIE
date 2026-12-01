@@ -19,6 +19,9 @@ export class RoomServices implements IRoomService {
 
     async createRoom(projectId: string, ownerId: string): Promise<IRoom> {
         try {
+            const project = await this._projectRepository.findById(projectId)
+            if (!project) throw new HttpError(404, "Project not found")
+            if (project.userId.toString() !== ownerId) throw new HttpError(403, "Only the project owner can create a collaboration room")
             let roomId = generateRoomId()
             const roomData: CreateRoomType = {
                 projectId,
@@ -34,6 +37,7 @@ export class RoomServices implements IRoomService {
 
             return await this._roomRepository.createRoom(roomData)
         } catch (err) {
+            if (err instanceof HttpError) throw err
             console.error("Failed when creating room: ", err)
             throw new HttpError(500, "Failed to create room")
         }
@@ -60,14 +64,17 @@ export class RoomServices implements IRoomService {
         }
     }
 
-    async updateCollabratorRole(roomId: string, userId: string, role: "viewer" | "editor"): Promise<IRoom> {
+    async updateCollabratorRole(roomId: string, userId: string, role: "viewer" | "editor", actorId: string): Promise<IRoom> {
         try {
             const room = await this._roomRepository.findOne({ roomId })
             if (!room) {
                 throw new HttpError(404, "Room Not Found!")
             }
-
-            return this._roomRepository.findRoomAndUpdateRole(roomId, role, userId)
+            if (room.owner.toString() !== actorId) throw new HttpError(403, "Only the project owner can change collaborator roles")
+            if (room.owner.toString() === userId) throw new HttpError(400, "The owner role cannot be changed")
+            const updatedRoom = await this._roomRepository.findRoomAndUpdateRole(roomId, role, userId)
+            if (!updatedRoom) throw new HttpError(404, "Collaborator not found")
+            return updatedRoom
         } catch (error) {
             if (error instanceof HttpError) {
                 throw error
@@ -200,8 +207,14 @@ export class RoomServices implements IRoomService {
         }
     }
 
-    async removeContributer(userId: string, projectId: string): Promise<IRoom> {
+    async removeContributer(userId: string, projectId: string, actorId: string): Promise<IRoom> {
         try {
+            const room = await this._roomRepository.findOne({ projectId: new mongoose.Types.ObjectId(projectId) })
+            if (!room) throw new HttpError(404, "Room not found")
+            if (room.owner.toString() !== actorId) throw new HttpError(403, "Only the project owner can remove collaborators")
+            if (room.owner.toString() === userId) throw new HttpError(400, "The owner cannot be removed")
+            const isCollaborator = room.collaborators?.some(collaborator => collaborator.user.toString() === userId)
+            if (!isCollaborator) throw new HttpError(404, "Collaborator not found")
             const updatedContributers = await this._roomRepository.removeUserFromCollabrators(userId, new mongoose.Types.ObjectId(projectId))
             if (!updatedContributers) {
                 throw new HttpError(404, "Cannot find User in contributers")

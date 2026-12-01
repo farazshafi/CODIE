@@ -2,10 +2,14 @@ import { NextFunction, Request, Response } from "express";
 import { IRoomService } from "../services/interface/IRoomService";
 import { HttpStatusCode } from "../utils/httpStatusCodes";
 import { ApiResponse } from "../utils/ApiResponse";
+import { IEditorService } from "../sockets/services/interface/IEditorService";
+import { SocketEventPublisher } from "../sockets/SocketEventPublisher";
 
 export class RoomController {
     constructor(
         private readonly _roomService: IRoomService,
+        private readonly _editorService: IEditorService,
+        private readonly _socketEventPublisher: SocketEventPublisher,
     ) { }
 
     createRoom = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -66,7 +70,10 @@ export class RoomController {
         try {
             const { roomId, userId, role } = req.body;
 
-            await this._roomService.updateCollabratorRole(roomId, userId, role);
+            const room = await this._roomService.updateCollabratorRole(roomId, userId, role, req.user.id);
+            const projectId = room.projectId.toString();
+            await this._editorService.refreshProjectRole(projectId, userId);
+            this._socketEventPublisher.publishPermissionChange(projectId, userId, role);
 
             const response = new ApiResponse(HttpStatusCode.OK, null, "Role updated successfully");
             res.status(response.statusCode).json(response);
@@ -77,9 +84,9 @@ export class RoomController {
 
     checkPermission = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
         try {
-            const { userId, roomId } = req.body;
+            const { roomId } = req.body;
 
-            const isAllowed: boolean = await this._roomService.isEligibleToEdit(userId, roomId);
+            const isAllowed: boolean = await this._roomService.isEligibleToEdit(req.user.id, roomId);
 
             const response = new ApiResponse(HttpStatusCode.OK, { isAllowed }, "Permission check completed");
             res.status(response.statusCode).json(response);
@@ -92,7 +99,9 @@ export class RoomController {
         try {
             const { userId, projectId } = req.body;
 
-            await this._roomService.removeContributer(userId, projectId);
+            await this._roomService.removeContributer(userId, projectId, req.user.id);
+            await this._editorService.removeUserFromRoom(projectId, userId);
+            this._socketEventPublisher.publishPermissionChange(projectId, userId, null);
 
             const response = new ApiResponse(HttpStatusCode.OK, null, "User removed successfully");
             res.status(response.statusCode).json(response);

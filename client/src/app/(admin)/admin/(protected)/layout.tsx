@@ -35,7 +35,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }
 
   return (
-    <SocketProvider userId={user.id}>
+    <SocketProvider userId={user.id} token={user.token}>
       <div className="admin-layout flex min-h-screen bg-gray-900 text-white">
         <AdminSidebar />
         <div className="flex-1 pl-16 md:pl-64 w-full">

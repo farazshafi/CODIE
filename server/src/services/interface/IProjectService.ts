@@ -10,6 +10,7 @@ export interface IProjectService {
     getAllProjects(): Promise<IProject[]>;
     getProjectByRoomId(roomId: string): Promise<string>;
     saveCode(id: string, updatedCode: string): Promise<IProject>;
+    setCollaborationEnabled(id: string, enabled: boolean): Promise<IProject>;
     deleteProject(projectId: string): Promise<{ message: string }>;
     getSavedCode(id: string): Promise<IProject>;
     getUsedLanguages(userId: mongoose.Types.ObjectId): Promise<{ name: string; count: number }[]>;

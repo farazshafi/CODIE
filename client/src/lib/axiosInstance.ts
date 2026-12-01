@@ -1,4 +1,5 @@
 import axios from "axios";
+import { useUserStore } from "@/stores/userStore";
 
 const rawApiUrl = process.env.NEXT_PUBLIC_API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "/api";
 
@@ -65,6 +66,7 @@ API.interceptors.response.use(
                     const userData = JSON.parse(userStorage);
                     userData.state.user.token = newAccessToken;
                     localStorage.setItem("user-storage", JSON.stringify(userData));
+                    useUserStore.getState().setUser(userData.state.user);
                 }
 
                 // Retry the original request with new token

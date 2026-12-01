@@ -39,11 +39,13 @@ export interface ISentVoiceMessage {
 
 // project socket 
 
-export interface JoinProjectData { projectId: string, userId: string, userName: string }
+export interface JoinProjectData { projectId: string }
 
-export interface leaveProjectData { projectId: string, userId: string, userName: string }
-
-export interface updateCodeData { projectId: string, content: string, userId: string, ranges: string[] }
+export interface ProjectJoinAck {
+    ok: boolean;
+    role?: "owner" | "editor" | "viewer";
+    error?: string;
+}
 
 export interface MonacoRange {
     startLineNumber: number;
@@ -54,7 +56,6 @@ export interface MonacoRange {
 
 export interface CodeDeltaData {
     projectId: string;
-    userId: string;
     range: MonacoRange;
     text: string;
 }
@@ -66,12 +67,9 @@ export interface CursorPosition {
 
 export interface CursorUpdateData {
     projectId: string;
-    userId: string;
     position?: CursorPosition;
     line?: number;
 }
-
-export interface updateRoleData { userId: string, role: "viewer" | "editor", projectId: string }
 
 export interface ProjectServiceResult {
     success: boolean;

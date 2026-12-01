@@ -12,7 +12,6 @@ export const updateRoleSchema = z.object({
 })
 
 export const checkPermissionSchema = z.object({
-    userId: z.string(),
     roomId: z.string(),
 })
 
