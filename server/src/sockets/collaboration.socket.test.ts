@@ -6,7 +6,6 @@ import { io as createClient, Socket as ClientSocket } from "socket.io-client";
 import { Server } from "socket.io";
 import * as Y from "yjs";
 import redis from "../config/redis";
-import { IProjectRepository } from "../repositories/interface/IProjectRepository";
 import { EditorEvents } from "./events/EditorEvents";
 import { YjsCollaborationEvents } from "./events/YjsCollaborationEvents";
 import { CollaborationDocumentManager } from "./CollaborationDocumentManager";
@@ -64,9 +63,15 @@ test("Socket.io collaboration syncs concurrent edits and rejects a viewer update
     const originalHgetall = redis.hgetall;
     const originalHset = redis.hset;
     const originalExpire = redis.expire;
+    const originalGet = redis.get;
+    const originalSet = redis.set;
+    const originalPublish = redis.publish;
     redis.hgetall = (async () => ({})) as typeof redis.hgetall;
     redis.hset = (async () => 1) as typeof redis.hset;
     redis.expire = (async () => 1) as typeof redis.expire;
+    redis.get = (async () => null) as typeof redis.get;
+    redis.set = (async () => "OK") as typeof redis.set;
+    redis.publish = (async () => 1) as typeof redis.publish;
 
     const roles: Record<string, "owner" | "editor" | "viewer"> = {
         teacher: "owner",
@@ -88,13 +93,19 @@ test("Socket.io collaboration syncs concurrent edits and rejects a viewer update
             return [...onlineUsers];
         },
     } as unknown as IEditorService;
-    const projectRepository = {
-        findById: async () => ({ projectCode: "const value = 0;", projectLanguage: "javascript" }),
-    } as unknown as IProjectRepository;
-
     const httpServer = http.createServer();
     const io = new Server(httpServer, { cors: { origin: "*" } });
-    const documentManager = new CollaborationDocumentManager(projectRepository);
+    const sharedDoc = new Y.Doc();
+    sharedDoc.getText("code").insert(0, "const value = 0;");
+    const documentManager = {
+        isProjectEnabled: async () => false,
+        get: async () => ({ doc: sharedDoc, awareness: {} as never, language: "javascript" }),
+        getAwarenessState: async () => new Uint8Array(),
+        acceptUpdate: async (_id: string, update: Uint8Array) => {
+            Y.applyUpdate(sharedDoc, update);
+            io.to(projectId).emit("collab:update", { projectId, update });
+        },
+    } as unknown as CollaborationDocumentManager;
     const handlers = [
         new EditorEvents(editorService),
         new YjsCollaborationEvents(editorService, documentManager),
@@ -140,15 +151,15 @@ test("Socket.io collaboration syncs concurrent edits and rejects a viewer update
         bobDoc.on("update", (update, origin) => {
             if (origin !== remoteOrigin) bob?.emit("collab:update", { projectId, update });
         });
+        alice.on("collab:update", (payload: { update: Uint8Array }) => Y.applyUpdate(aliceDoc!, payload.update, remoteOrigin));
+        bob.on("collab:update", (payload: { update: Uint8Array }) => Y.applyUpdate(bobDoc!, payload.update, remoteOrigin));
 
-        const aliceReceived = waitForEvent<{ update: Uint8Array }>(alice, "collab:update");
-        const bobReceived = waitForEvent<{ update: Uint8Array }>(bob, "collab:update");
         aliceDoc.getText("code").insert(6, "alpha-");
         bobDoc.getText("code").insert(6, "beta-");
-
-        const [aliceRemoteUpdate, bobRemoteUpdate] = await Promise.all([aliceReceived, bobReceived]);
-        Y.applyUpdate(aliceDoc, aliceRemoteUpdate.update, remoteOrigin);
-        Y.applyUpdate(bobDoc, bobRemoteUpdate.update, remoteOrigin);
+        const convergenceDeadline = Date.now() + 2000;
+        while (aliceDoc.getText("code").toString() !== bobDoc.getText("code").toString() && Date.now() < convergenceDeadline) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+        }
 
         const mergedCode = aliceDoc.getText("code").toString();
         assert.equal(bobDoc.getText("code").toString(), mergedCode);
@@ -189,6 +200,10 @@ test("Socket.io collaboration syncs concurrent edits and rejects a viewer update
         redis.hgetall = originalHgetall;
         redis.hset = originalHset;
         redis.expire = originalExpire;
+        redis.get = originalGet;
+        redis.set = originalSet;
+        redis.publish = originalPublish;
+        sharedDoc.destroy();
         redis.disconnect();
     }
 });

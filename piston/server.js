@@ -12,7 +12,8 @@ app.use(express.json());
  * Supports Python, JavaScript, TypeScript, Java, C++, Go, Rust, C#, and Ruby.
  */
 app.post('/api/v2/execute', (req, res) => {
-    const { language, files } = req.body;
+    const { language, files, stdin = "" } = req.body;
+    if (typeof stdin !== "string") return res.status(400).json({ message: "Invalid standard input" });
     const normalizedLang = (language || '').toLowerCase().trim();
     console.log(`[Piston-Lite] Received execution request for: ${normalizedLang}`);
 
@@ -33,7 +34,7 @@ app.post('/api/v2/execute', (req, res) => {
     let filePath = '';
 
     const isWin = process.platform === 'win32';
-    const EXEC_TIMEOUT = parseInt(process.env.EXEC_TIMEOUT || '15000', 10);
+    const EXEC_TIMEOUT = Math.max(100, Math.min(15000, Number(req.body.run_timeout) || parseInt(process.env.EXEC_TIMEOUT || '15000', 10)));
 
     let requiredBinary = '';
     // Map language to execution command
@@ -108,7 +109,7 @@ app.post('/api/v2/execute', (req, res) => {
         fs.writeFileSync(filePath, code);
 
         // Execute with timeout to prevent infinite loops (default 15 seconds)
-        exec(command, { timeout: EXEC_TIMEOUT }, (error, stdout, stderr) => {
+        const child = exec(command, { timeout: EXEC_TIMEOUT }, (error, stdout, stderr) => {
             // Clean up temporary request directory
             try {
                 fs.rmSync(requestDir, { recursive: true, force: true });
@@ -136,6 +137,8 @@ app.post('/api/v2/execute', (req, res) => {
                 }
             });
         });
+        child.stdin.on("error", () => {});
+        child.stdin.end(stdin);
     } catch (err) {
         try { fs.rmSync(requestDir, { recursive: true, force: true }); } catch (e) { }
         res.status(500).json({ message: "Failed to execute code", error: err.message });

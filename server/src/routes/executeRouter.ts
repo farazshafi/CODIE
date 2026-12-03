@@ -1,17 +1,11 @@
 import { Router, Request, Response } from "express";
-import axios from "axios";
-
-const PISTON_URL = process.env.PISTON_URL || "https://piston-4hy6.onrender.com";
+import { pistonExecutionService } from "../container";
 
 const executeRouter = Router();
 
 executeRouter.get("/runtimes", async (req: Request, res: Response) => {
     try {
-        const response = await axios.get(`${PISTON_URL}/api/v2/runtimes`, {
-            headers: {
-                Accept: "application/json",
-            },
-        });
+        const response = await pistonExecutionService.runtimes();
 
         res.status(response.status).json(response.data);
     } catch (error: any) {
@@ -30,11 +24,7 @@ executeRouter.get("/runtimes", async (req: Request, res: Response) => {
 
 executeRouter.post("/", async (req: Request, res: Response) => {
     try {
-        const response = await axios.post(`${PISTON_URL}/api/v2/execute`, req.body, {
-            headers: {
-                "Content-Type": "application/json",
-            },
-        });
+        const response = await pistonExecutionService.execute(req.body);
 
         res.status(response.status).json(response.data);
     } catch (error: any) {

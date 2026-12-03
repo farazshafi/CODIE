@@ -77,8 +77,9 @@ export default function Home() {
     }
 
     return (
-        <div>
+        <div className="min-h-screen">
             <Navbar ref={navbarRef} refetchProjects={fetchContributedProjects} />
+            <main>
             <PageTransitionWrapper>
                 <div className="px-5 py-6">
 
@@ -212,6 +213,7 @@ export default function Home() {
 
                 </div>
             </PageTransitionWrapper>
+            </main>
         </div>
     );
 }

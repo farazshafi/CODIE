@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { io, Socket } from "socket.io-client";
 
 const rawSocketUrl =
@@ -22,21 +22,22 @@ const SocketContext = createContext<SocketContextType>({
 });
 
 export function SocketProvider({ userId, token, children }: { userId?: string; token?: string; children: React.ReactNode }) {
-    const socketRef = useRef<Socket | null>(null);
+    const [socket, setSocket] = useState<Socket | null>(null);
     const [isConnected, setIsConnected] = useState(false);
 
     useEffect(() => {
         if (!userId || !token) return;
         setIsConnected(false);
 
-        socketRef.current = io(SOCKET_URL, {
+        const connection = io(SOCKET_URL, {
             transports: ["websocket", "polling"],
             reconnectionAttempts: 10,
             autoConnect: true,
             auth: { token },
         });
 
-        const socket = socketRef.current;
+        setSocket(connection);
+        const socket = connection;
 
         socket.on("connect", () => {
             setIsConnected(true);
@@ -50,12 +51,13 @@ export function SocketProvider({ userId, token, children }: { userId?: string; t
         return () => {
             socket.off();
             socket.disconnect();
+            setSocket(null);
         };
 
     }, [userId, token]);
 
     return (
-        <SocketContext.Provider value={{ socket: socketRef.current, isConnected }}>
+        <SocketContext.Provider value={{ socket, isConnected }}>
             {children}
         </SocketContext.Provider>
     )

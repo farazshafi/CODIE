@@ -1,0 +1,11 @@
+{
+  "passed": true,
+  "scenarios": [
+    "teacher insertion/modification/deletion",
+    "individual grants to two students",
+    "student edits reach teacher and other student",
+    "revocation remains read only across rerenders",
+    "refresh restores code and permission"
+  ],
+  "errors": []
+}

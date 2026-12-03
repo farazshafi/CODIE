@@ -1,3 +1,4 @@
+import { ExamWorkspaceService } from "./services/ExamWorkspaceService";
 import { AdminController } from './controllers/AdminController';
 import { DiscoverController } from './controllers/DiscoverController';
 import { InvitationController } from './controllers/InvitationController';
@@ -62,6 +63,24 @@ import { CommentService } from './services/CommentService';
 import { CommentController } from './controllers/CommentController';
 import { AdminService } from './services/AdminService';
 import { SocketEventPublisher } from './sockets/SocketEventPublisher';
+import { ClassroomRepository } from './repositories/ClassroomRepository';
+import { ClassroomService } from './services/ClassroomService';
+import { ClassroomController } from './controllers/ClassroomController';
+import { ClassroomPresenceRepository } from './sockets/repositories/ClassroomPresenceRepository';
+import ClassroomWorkspaceModel from './models/ClassroomWorkspaceModel';
+import { ClassroomWorkspaceRepository } from './repositories/ClassroomWorkspaceRepository';
+import { ClassroomMediaService } from './services/ClassroomMediaService';
+import { LiveKitMediaService } from './services/LiveKitMediaService';
+import { ClassroomWorkspaceService } from './services/ClassroomWorkspaceService';
+import { ClassroomExecutionService } from './services/ClassroomExecutionService';
+import { ClassroomWorkspaceController } from './controllers/ClassroomWorkspaceController';
+import { CollaborationDocumentManager } from './sockets/CollaborationDocumentManager';
+import { PistonExecutionService } from './services/PistonExecutionService';
+import ClassroomMessageModel from './models/ClassroomMessageModel';
+import { ClassroomMessageRepository } from './repositories/ClassroomMessageRepository';
+import { ClassroomMessageService } from './services/ClassroomMessageService';
+import { ClassroomExamService } from './services/ClassroomExamService';
+import { ClassroomExamController } from './controllers/ClassroomExamController';
 
 
 
@@ -82,6 +101,12 @@ export const userSubscriptionRepository = new UserSubscriptionRepository(UserSub
 export const starredRepository = new StarredRepository(StarredModel)
 export const paymentRepository = new PaymentRepository(PaymentModel)
 export const commentRepository = new CommentRepository(CommentModel)
+export const classroomRepository = new ClassroomRepository()
+export const classroomPresenceRepository = new ClassroomPresenceRepository()
+export const classroomWorkspaceRepository = new ClassroomWorkspaceRepository()
+export const classroomMessageRepository = new ClassroomMessageRepository()
+export const collaborationDocumentManager = new CollaborationDocumentManager(projectRepository)
+export const pistonExecutionService = new PistonExecutionService()
 
 // Set up services
 export const userService = new UserService(userRepository, userSubscriptionRepository, subscriptionRepository, paymentRepository)
@@ -100,6 +125,12 @@ export const userSocketService = new UserSocketService(userSocketRepository)
 export const paymentService = new PaymentService(paymentRepository)
 export const userSubscriptionService = new UserSubscriptionService(userSubscriptionRepository, subscriptionRepository, mailService, userRepository, paymentService)
 export const commentService = new CommentService(commentRepository)
+export const classroomMediaService = new ClassroomMediaService(classroomRepository, LiveKitMediaService.fromEnv())
+export const classroomWorkspaceService = new ClassroomWorkspaceService(classroomRepository, classroomWorkspaceRepository, collaborationDocumentManager, socketEventPublisher, classroomMediaService)
+export const classroomMessageService = new ClassroomMessageService(classroomRepository, classroomMessageRepository, socketEventPublisher)
+export const classroomExecutionService = new ClassroomExecutionService(classroomRepository, classroomWorkspaceRepository, classroomWorkspaceService, pistonExecutionService, socketEventPublisher)
+export const classroomService = new ClassroomService(classroomRepository, socketEventPublisher, classroomPresenceRepository, classroomWorkspaceService, classroomMediaService, id => examWorkspaceService.reconcile(id, true))
+export const classroomExamController = new ClassroomExamController(new ClassroomExamService(classroomRepository, classroomMediaService, socketEventPublisher, undefined, undefined, id => examWorkspaceService.scheduleExam(id)))
 export const starredService = new StarredService(starredRepository, discoverRepository)
 export const adminService = new AdminService(discoverService, userService, roomService, projectService, paymentService)
 
@@ -117,5 +148,9 @@ export const userSubscriptionController = new UserSubscriptionController(userSub
 export const starredController = new StarredController(starredService)
 export const paymentController = new PaymentController(paymentService)
 export const commentController = new CommentController(commentService)
+export const classroomController = new ClassroomController(classroomService)
+export const classroomWorkspaceController = new ClassroomWorkspaceController(classroomWorkspaceService, classroomExecutionService, classroomMessageService)
 export const adminContoller = new AdminController(userService,projectService,paymentService,userSubscriptionService,roomService,adminService, discoverService)
 
+
+export const examWorkspaceService = new ExamWorkspaceService(LiveKitMediaService.fromEnv(), pistonExecutionService, undefined, socketEventPublisher)

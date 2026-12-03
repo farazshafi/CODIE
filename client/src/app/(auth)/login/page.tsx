@@ -18,6 +18,7 @@ import { loginSchema } from "@/lib/validations/userSchema";
 import { getUserSubscriptionApi } from "@/apis/userSubscriptionApi";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
+import { getAuthReturnPath } from "@/lib/authRedirect";
 
 
 interface ApiError extends Error {
@@ -39,6 +40,7 @@ const Page = () => {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [checkingAuth, setCheckingAuth] = useState(true);
+    const [returnTo, setReturnTo] = useState("/dashboard");
 
     const [isPasswordHidden, setIsPasswordHidden] = useState(true)
     const [showResetModal, setShowResetModal] = useState(false);
@@ -65,7 +67,7 @@ const Page = () => {
                 portfolio: data.data.portfolio
             })
             getSubscription(data.data.id)
-            router.push("/dashboard")
+            router.push(getAuthReturnPath())
         },
 
         onError: (e: ApiError) => {
@@ -96,7 +98,7 @@ const Page = () => {
                 portfolio: data.data.portfolio
             })
             getSubscription(data.data.id)
-            router.push("/dashboard")
+            router.push(getAuthReturnPath())
         },
         onError: (e: ApiError) => {
             console.log("Error:", e?.response?.data);
@@ -169,8 +171,9 @@ const Page = () => {
 
 
     useEffect(() => {
+        setReturnTo(getAuthReturnPath());
         if (user && user.token) {
-            router.push("/dashboard")
+            router.push(getAuthReturnPath())
         } else {
             setCheckingAuth(false)
         }
@@ -275,7 +278,7 @@ const Page = () => {
                         {/* Signup Link */}
                         <div className="mt-4 text-center text-sm text-gray-600">
                             Don&apos;t have an account?
-                            <Link href={"/register"}>
+                            <Link href={`/register?redirect=${encodeURIComponent(returnTo)}`}>
                                 <p className="mygreen inline ml-2 font-medium hover:underline">
                                     Sign up
                                 </p>

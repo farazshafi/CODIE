@@ -1,0 +1,17 @@
+{
+  "passed": true,
+  "buttonColors": {
+    "background": "oklab(0.999998 -0.00000980496 0.0000234246 / 0.045)",
+    "color": "rgb(255, 255, 255)"
+  },
+  "checks": [
+    "real names and profile images",
+    "teacher badge only",
+    "sender and recipient automatic scroll",
+    "history scroll on reopening",
+    "individual editing grant",
+    "bulk revoke",
+    "mobile panel fits width",
+    "readable button colors"
+  ]
+}

@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { useUserStore } from "@/stores/userStore";
 import Loading from "@/components/Loading";
 import { getUserSubscriptionApi } from "@/apis/userSubscriptionApi";
+import { getAuthReturnPath } from "@/lib/authRedirect";
 
 interface ApiError extends Error {
     response?: {
@@ -55,7 +56,7 @@ const Page = () => {
                 isAdmin: data.data.isAdmin
             });
             getSubscription(data.data.id)
-            router.push("/dashboard");
+            router.push(getAuthReturnPath());
             localStorage.removeItem("tempMail");
         },
         onError: (err: ApiError) => {
@@ -101,7 +102,7 @@ const Page = () => {
 
         if (user && user.token) {
             setIsRedirecting(true);
-            router.push("/dashboard");
+            router.push(getAuthReturnPath());
         }
 
         // eslint-disable-next-line react-hooks/exhaustive-deps

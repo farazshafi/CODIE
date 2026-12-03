@@ -1,3 +1,5 @@
+import { ExamMonitorEvents } from "./events/ExamMonitorEvents";
+import { examWorkspaceService } from "../container";
 
 import { Server, Socket } from 'socket.io';
 import http from 'http';
@@ -13,13 +15,17 @@ import { MessageEvents } from './events/MessageEvents';
 import { RequestEvents } from './events/RequestEvents';
 import { UserEvents } from './events/UserEvents';
 import { WebRTCEvents } from './events/WebRTCEvents';
-import { editorService, roomSocketService, messageService, userSocketService, userSocketRepository, onlineUserRepository, socketEventPublisher, userService, projectRepository } from '../container';
+import { editorService, roomSocketService, messageService, userSocketService, userSocketRepository, onlineUserRepository, socketEventPublisher, userService, collaborationDocumentManager, classroomWorkspaceService, classroomMessageService } from '../container';
 import { IEventHandler } from './events/EventHandler';
 import redis from '../config/redis';
 import { logger } from '../utils/logger';
 import { getAllowedOrigins, isOriginAllowed } from '../config/origins';
 import jwt from 'jsonwebtoken';
 import { ENV } from '../config/env';
+import { ClassroomEvents } from './events/ClassroomEvents';
+import { classroomRepository, classroomService, classroomPresenceRepository, classroomMediaService } from '../container';
+import { ClassroomWorkspaceEvents } from './events/ClassroomWorkspaceEvents';
+import { ClassroomMediaEvents } from './events/ClassroomMediaEvents';
 
 type AccessTokenPayload = jwt.JwtPayload & { id?: string };
 
@@ -52,7 +58,7 @@ export class SocketManager {
             pubClient.on("error", (err) => logger.warn({ err: err.message }, "Redis PubClient error in SocketManager"));
             subClient.on("error", (err) => logger.warn({ err: err.message }, "Redis SubClient error in SocketManager"));
 
-            this.io.adapter(createAdapter(pubClient, subClient));
+            this.io.adapter(createAdapter(pubClient, subClient, { key: process.env.SOCKET_REDIS_KEY || "socket.io" }));
             logger.info("✅ Socket.IO Redis adapter attached");
         } catch (err: any) {
             logger.error({ err: err?.message || err }, "❌ Failed to attach Redis adapter to Socket.IO, using default adapter");
@@ -61,17 +67,20 @@ export class SocketManager {
         this._userSocketRepository = userSocketRepository;
         this._onlineUserRepository = onlineUserRepository;
 
-        const collaborationDocuments = new CollaborationDocumentManager(projectRepository);
-        collaborationDocuments.start(this.io);
+        collaborationDocumentManager.start(this.io);
         this._eventHandlers = [
             new EditorEvents(editorService),
-            new YjsCollaborationEvents(editorService, collaborationDocuments),
-            new YjsAwarenessEvents(editorService, collaborationDocuments),
+            new YjsCollaborationEvents(editorService, collaborationDocumentManager),
+            new YjsAwarenessEvents(editorService, collaborationDocumentManager),
             new InvitationEvents(this.io, roomSocketService, this._userSocketRepository),
             new MessageEvents(this.io, messageService),
             new RequestEvents(this.io, roomSocketService, this._userSocketRepository),
             new UserEvents(this.io, userSocketService, this._userSocketRepository),
-            new WebRTCEvents(this.io)
+            new WebRTCEvents(this.io),
+            new ClassroomEvents(classroomService, classroomRepository, socketEventPublisher, classroomPresenceRepository),
+            new ClassroomWorkspaceEvents(classroomWorkspaceService, collaborationDocumentManager),
+            new ClassroomMediaEvents(classroomMediaService, socketEventPublisher),
+            new ExamMonitorEvents(examWorkspaceService),
         ];
         this.io.use(async (socket, next) => {
             try {
@@ -102,14 +111,14 @@ export class SocketManager {
         this.io.on('connection', async (socket: Socket) => {
             logger.info({ socketId: socket.id }, "New client connected");
 
+            // Clients may emit joins before asynchronous Redis registration completes.
+            this._eventHandlers.forEach(handler => handler.register(socket));
             const initialUserId = socket.data.userId;
             if (initialUserId) {
                 socket.join(`user:${initialUserId}`);
                 await this._userSocketRepository.add(initialUserId, socket.id);
                 logger.info({ userId: initialUserId, socketId: socket.id }, "User auto-registered and joined user room via auth handshake");
             }
-
-            this._eventHandlers.forEach(handler => handler.register(socket));
 
             socket.on('disconnect', async () => {
                 const userId = socket.data.userId || await this._userSocketRepository.getUserId(socket.id);

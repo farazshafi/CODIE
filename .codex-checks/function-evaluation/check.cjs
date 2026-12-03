@@ -1,0 +1,120 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const url='http://localhost:5020',checks=[],errors=[];
+const good='function add(a, b) { console.log("debug output"); return a + b; }';
+const bad='function add(a, b) { return a - b; }';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const record=value=>{checks.push(value);console.log('PASS:',value);};
+async function until(fn,label){for(let i=0;i<220;i++){if(await fn())return;await sleep(100);}throw Error('Timed out: '+label);}
+async function edit(page,code){await until(()=>page.getByRole('button',{name:'Finish Exam',exact:true}).isEnabled(),'editor unlocked');await page.getByTestId('exam-editor').locator('.monaco-editor').click();await page.keyboard.press('Control+A');await page.keyboard.insertText(code);await until(async()=>(await page.getByTestId('exam-editor').locator('.view-lines').innerText()).replace(/\s/g,'')===code.replace(/\s/g,''),'typed code applied');}
+async function main(){
+ const fixture=await(await fetch(url+'/test/fixture')).json();
+ const api='/api/classrooms/'+fixture.id+'/exam/workspace';
+ const request=async(actor,path='',method='GET',body)=>{const r=await fetch(url+api+path,{method,headers:{Authorization:'Bearer '+fixture.tokens[actor],'Content-Type':'application/json'},...(body!==undefined?{body:JSON.stringify(body)}:{})});return {status:r.status,body:await r.json()};};
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ const context=await browser.newContext({viewport:{width:1512,height:1000}});
+ await context.addInitScript(()=>{const capture=()=>{const c=document.createElement('canvas');c.width=640;c.height=360;c.getContext('2d').fillRect(0,0,640,360);return c.captureStream(1);};navigator.mediaDevices.getDisplayMedia=async()=>capture();navigator.mediaDevices.getUserMedia=async()=>capture();});
+ const student=await context.newPage(),teacher=await browser.newPage({viewport:{width:1512,height:1080}});
+ for(const page of [student,teacher]){page.on('pageerror',e=>errors.push(e.stack||e.message));page.on('dialog',d=>d.accept());}
+ try{
+  await teacher.goto(url+'/?shell=1');
+  if(!process.argv.includes('--reports')){
+  await teacher.getByRole('button',{name:'Monitor Aisha Rahman',exact:true}).waitFor();
+  await student.goto(url+'/?shell=1&student=1');await student.getByRole('button',{name:'Share screen and camera',exact:true}).click();
+  await student.getByTestId('exam-editor').locator('.monaco-editor').waitFor({timeout:60000});
+  const bounds=await student.getByTestId('exam-editor').boundingBox();assert.ok(bounds.width>450&&bounds.height>180,JSON.stringify(bounds));
+  assert.equal(await student.locator('textarea[placeholder*="input" i]').count(),0);
+  let state=(await request(fixture.studentId)).body.data;assert.match(state.answers[0],/function add/);assert.equal(state.results[0].outcome,'Not attempted');
+  record('Real classroom shell has a visible Monaco editor beside the problem; starter persists without becoming attempted');
+  await edit(student,good);await until(async()=>(await request(fixture.studentId)).body.data.answers[0]===good,'autosave');
+  await student.getByRole('button',{name:'Run Code',exact:true}).click();
+  await student.getByText(/Public test 1.*Passed/).waitFor({timeout:30000});await student.getByText(/Public test 2.*Passed/).waitFor();
+  await student.getByRole('button',{name:'Public test cases',exact:true}).click();await student.getByText(/Public test 1.*Passed/).waitFor();assert.equal(await student.getByText(/Not run/).count(),0);
+  record('Function Run Code passes both public cases, ignores debug logs, and synchronizes both result tabs');
+  await student.reload();await student.getByRole('button',{name:'Share screen and camera',exact:true}).click();await student.getByTestId('exam-editor').locator('.monaco-editor').waitFor();await student.getByText(/Public test 1.*Passed/).waitFor();
+  record('Saved code and latest public execution results survive refresh and media reconnection');
+  await fetch(url+'/test/reconnect',{method:'POST'});
+  await until(async()=>(await request(fixture.studentId)).body.data.answers[0]===good,'socket reconnect draft');
+  await fetch(url+'/test/media',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({camera:false,screen:true})});
+  await until(async()=>(await request(fixture.studentId)).body.data.media?.camera===false,'media interruption detected');
+  assert.equal((await request(fixture.studentId,'/run','POST',{index:0,code:good})).status,403);
+  assert.equal((await request(fixture.studentId,'/question/submit','POST',{index:0})).status,403);
+  await fetch(url+'/test/media',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({camera:true,screen:true})});
+  await until(async()=>(await request(fixture.studentId)).body.data.media?.camera===true,'media restored on backend');
+  await student.getByTestId('exam-editor').locator('.monaco-editor').waitFor({timeout:15000});
+  record('Socket reconnection retains drafts and interrupted required media blocks backend execution/submission');
+  await student.getByRole('button',{name:'Submit Solution',exact:true}).click();
+  await until(async()=>(await request(fixture.studentId)).body.data.results[0].outcome==='Passed','first grading');
+  await student.getByText('Hidden tests: 1/1 passed',{exact:true}).waitFor({timeout:15000});
+  const first=(await request(fixture.studentId)).body.data.results[0];
+  await fetch(url+'/test/execution',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({unavailable:true})});
+  await edit(student,bad);await student.getByRole('button',{name:'Resubmit Solution',exact:true}).waitFor();await student.getByRole('button',{name:'Resubmit Solution',exact:true}).click();
+  await until(async()=>(await request(fixture.studentId)).body.data.results[0].processing==='Error','active infrastructure failure');
+  await student.getByText('Infrastructure error',{exact:true}).first().waitFor({timeout:15000});
+  await fetch(url+'/test/execution',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({unavailable:false})});
+  await student.getByRole('button',{name:'Retry evaluation',exact:true}).click();
+  await until(async()=>{const r=(await request(fixture.studentId)).body.data.results[0];return r.submissionRevision===3&&r.outcome==='Failed';},'resubmission retry');
+  record('An execution outage shows Infrastructure error inside an active exam; Retry evaluates a new immutable revision');
+  assert.notEqual(first.submissionId,(await request(fixture.studentId)).body.data.results[0].submissionId);
+  record('Submitted solutions stay editable; Resubmit creates a new revision and replaces the visible result');
+  await edit(student,'function add(a,b) { throw new Error("student runtime error"); }');await student.getByRole('button',{name:'Run Code',exact:true}).click();await student.getByText(/runtime: student runtime error/).first().waitFor({timeout:30000});
+  record('Runtime failures show public errors and failed case status');
+  await edit(student,good);await student.getByRole('button',{name:'Q2',exact:true}).click();await edit(student,'function echo(value) { return value; }');await student.getByRole('button',{name:'Submit Solution',exact:true}).click();
+  await until(async()=>(await request(fixture.studentId)).body.data.results[1].outcome==='Pending manual review','combined result');
+  await teacher.getByRole('button',{name:'Monitor Aisha Rahman',exact:true}).click();await teacher.getByRole('button',{name:'Q2',exact:true}).click();await teacher.getByRole('button',{name:'View submitted snapshot',exact:true}).click();
+  await until(async()=>/return\s+value/.test(await teacher.getByTestId('monitor-code').innerText()),'submitted review code');
+  await teacher.getByLabel('Review feedback',{exact:true}).fill('Reviewed the submitted function');await teacher.getByRole('button',{name:'Save review',exact:true}).click();
+  await until(async()=>(await request(fixture.studentId)).body.data.results[1].feedback==='Reviewed the submitted function','review feedback');await teacher.keyboard.press('Escape');
+  record('Teacher inspects the immutable submitted snapshot and combined evaluation feedback updates the student');
+  await student.getByRole('button',{name:'Q3',exact:true}).click();await edit(student,'// Manual explanation of the approach');
+  await student.getByRole('button',{name:'Q1',exact:true}).click();
+  await until(async()=>/function\s+add/.test(await student.getByTestId('exam-editor').innerText()),'restored first question');
+  await until(async()=>{const s=(await request(fixture.studentId)).body.data;return s.answers[0]===good&&s.answers[2]==='// Manual explanation of the approach';},'question isolation after rapid navigation');
+  record('Rapid question switches preserve each question draft without cross-question Monaco updates');
+  await student.screenshot({path:'artifacts/function-evaluation/workspace.png',fullPage:true});
+  await student.setViewportSize({width:390,height:844});assert.ok(await student.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await student.screenshot({path:'artifacts/function-evaluation/workspace-mobile.png',fullPage:true});await student.setViewportSize({width:1512,height:1000});
+  await fetch(url+'/test/execution',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({unavailable:true})});
+  await student.getByRole('button',{name:'Finish Exam',exact:true}).click();await student.getByText(/Exam completed.*Answers submitted/).waitFor({timeout:30000});
+  await until(async()=>(await request(fixture.studentId)).body.data.results[0].processing==='Error','final infrastructure failure');
+  await fetch(url+'/test/execution',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({unavailable:false})});
+  await student.getByRole('button',{name:'Retry evaluation',exact:true}).click();
+  await until(async()=>{const s=(await request(fixture.studentId)).body.data;return s.results[0].outcome==='Passed'&&s.results[2].outcome==='Pending manual review';},'finish latest drafts');
+  state=(await request(fixture.studentId)).body.data;assert.equal(state.results[3].outcome,'Not attempted');assert.equal(state.results[0].submissionRevision,5);
+  record('Final results retain retry controls after an execution outage and update as soon as the retry completes');
+  assert.equal((await request(fixture.studentId,'/answer','PUT',{index:0,code:'modified',revision:state.revision})).status,409);
+  assert.equal(await student.getByRole('button',{name:'Run Code',exact:true}).count(),0);
+  await student.getByTestId('submitted-code').locator('.monaco-editor').waitFor();
+  const studentCodeBounds=await student.getByTestId('submitted-code').boundingBox();assert.ok(studentCodeBounds.height>=300&&studentCodeBounds.width>300,JSON.stringify(studentCodeBounds));
+  await student.getByText('View plain text code',{exact:true}).click();assert.equal(await student.locator('section[aria-label="Submitted solution"] details pre').innerText(),good);
+  await student.getByText('View plain text code',{exact:true}).click();
+  assert.doesNotMatch(JSON.stringify(state),/"hiddenTests"|"arguments":\[481,519\]|"expectedOutput":1000|"actualValue":1000/);
+  await student.screenshot({path:'artifacts/function-evaluation/student-results.png',fullPage:true});
+  record('Finish evaluates latest unsubmitted edits, locks answers, retains untouched starters as not attempted, and displays read-only code');
+  }else{await student.goto(url+'/?shell=1&student=1');}
+  await teacher.getByText('Final classroom report',{exact:true}).waitFor({timeout:15000});await teacher.getByRole('button',{name:'Inspect Aisha Rahman',exact:true}).click();
+  await teacher.getByLabel('Question to review',{exact:true}).selectOption('2');await teacher.getByLabel('Teacher feedback',{exact:true}).fill('Clear explanation');await teacher.getByRole('button',{name:'Save review',exact:true}).click();
+  await until(async()=>(await request(fixture.studentId)).body.data.results[2].feedback==='Clear explanation','final review');
+  await teacher.getByTestId('submitted-code').locator('.monaco-editor').waitFor();await teacher.screenshot({path:'artifacts/function-evaluation/teacher-report.png',fullPage:true});
+  const teacherCodeBounds=await teacher.getByTestId('submitted-code').boundingBox();assert.ok(teacherCodeBounds.height>=300&&teacherCodeBounds.width>300,JSON.stringify(teacherCodeBounds));
+  record('Final teacher report shows submitted code and manual review controls; reviewed results update after submission');
+  await teacher.keyboard.press('Escape');
+  // Exercise teacher signature/case creation through the actual composer and save route.
+  const prepare=await fetch(url+'/api/classrooms/'+fixture.lifecycleId+'/exam/prepare',{method:'POST',headers:{Authorization:'Bearer '+fixture.tokens[fixture.teacherId]}});assert.equal(prepare.status,200);
+  await teacher.goto(url+'/?lifecycle=1');await teacher.getByLabel('Exam title',{exact:true}).fill('Function composer E2E');await teacher.getByRole('button',{name:'Add question',exact:true}).click();
+  await teacher.getByLabel('Instructions',{exact:true}).fill('Return the sum of two numbers');await teacher.getByLabel('Evaluation method',{exact:true}).selectOption('test-cases');await teacher.getByLabel('Function name',{exact:true}).fill('add');
+  await teacher.getByRole('button',{name:'Add parameter',exact:true}).click();await teacher.getByLabel('Parameter 1 name',{exact:true}).fill('a');await teacher.getByLabel('Parameter 1 type',{exact:true}).selectOption('number');
+  await teacher.getByRole('button',{name:'Add parameter',exact:true}).click();await teacher.getByLabel('Parameter 2 name',{exact:true}).fill('b');await teacher.getByLabel('Parameter 2 type',{exact:true}).selectOption('number');await teacher.getByLabel('Return type',{exact:true}).selectOption('number');
+  assert.match(await teacher.getByLabel('Starter code',{exact:true}).inputValue(),/function add\(a, b\)/);
+  await teacher.getByRole('button',{name:'Add test',exact:true}).first().click();await teacher.getByLabel('Function arguments (JSON array)',{exact:true}).fill('[2,5]');await teacher.getByLabel('Expected return value (JSON)',{exact:true}).fill('7');
+  await teacher.getByRole('button',{name:'Add test',exact:true}).last().click();await teacher.getByLabel('Function arguments (JSON array)',{exact:true}).last().fill('[10,3]');await teacher.getByLabel('Expected return value (JSON)',{exact:true}).last().fill('13');
+  const saveResponse=teacher.waitForResponse(r=>r.url().endsWith('/exam')&&r.request().method()==='PUT');await teacher.getByRole('button',{name:'Save draft',exact:true}).click();assert.equal((await saveResponse).status(),200);
+  await teacher.reload();await teacher.getByLabel('Function name',{exact:true}).waitFor();assert.equal(await teacher.getByLabel('Function name',{exact:true}).inputValue(),'add');assert.equal(await teacher.getByLabel('Function arguments (JSON array)',{exact:true}).last().inputValue(),'[\n  10,\n  3\n]');
+  await teacher.screenshot({path:'artifacts/function-evaluation/teacher-composer.png',fullPage:true});
+  const startResponse=teacher.waitForResponse(r=>r.url().endsWith('/exam/start'));await teacher.getByRole('button',{name:'Start exam',exact:true}).click();assert.equal((await startResponse).status(),200);
+  record('Teacher creates typed signatures, generated starter code, public/hidden JSON cases, reloads saved draft, and publishes after a real runtime probe');
+  assert.deepEqual(errors,[]);record('Desktop and mobile workflows complete without browser errors');
+ }catch(error){await student.screenshot({path:'artifacts/function-evaluation/failure-student.png',fullPage:true}).catch(()=>{});await teacher.screenshot({path:'artifacts/function-evaluation/failure-teacher.png',fullPage:true}).catch(()=>{});console.error('STUDENT', (await student.locator('body').innerText()).slice(-6000));console.error('TEACHER',(await teacher.locator('body').innerText()).slice(-6000));throw error;}
+ finally{await browser.close();fs.writeFileSync('artifacts/function-evaluation/browser.json',JSON.stringify({checks,errors},null,2));}
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,0 +1,19 @@
+{
+  "checks": [
+    "Real classroom shell has a visible Monaco editor beside the problem; starter persists without becoming attempted",
+    "Function Run Code passes both public cases, ignores debug logs, and synchronizes both result tabs",
+    "Saved code and latest public execution results survive refresh and media reconnection",
+    "Socket reconnection retains drafts and interrupted required media blocks backend execution/submission",
+    "An execution outage shows Infrastructure error inside an active exam; Retry evaluates a new immutable revision",
+    "Submitted solutions stay editable; Resubmit creates a new revision and replaces the visible result",
+    "Runtime failures show public errors and failed case status",
+    "Teacher inspects the immutable submitted snapshot and combined evaluation feedback updates the student",
+    "Rapid question switches preserve each question draft without cross-question Monaco updates",
+    "Final results retain retry controls after an execution outage and update as soon as the retry completes",
+    "Finish evaluates latest unsubmitted edits, locks answers, retains untouched starters as not attempted, and displays read-only code",
+    "Final teacher report shows submitted code and manual review controls; reviewed results update after submission",
+    "Teacher creates typed signatures, generated starter code, public/hidden JSON cases, reloads saved draft, and publishes after a real runtime probe",
+    "Desktop and mobile workflows complete without browser errors"
+  ],
+  "errors": []
+}

@@ -1,0 +1,8 @@
+{
+  "checks": [
+    "Student results select the submitted question and show immutable code beside evaluation",
+    "Teacher inspection shows the same code, keeps review/question selection synchronized, and handles empty submissions",
+    "Both reports retain a usable code pane on phones without horizontal page overflow"
+  ],
+  "errors": []
+}

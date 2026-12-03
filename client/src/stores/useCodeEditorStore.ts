@@ -121,19 +121,18 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => ({
 }));
 
 export const warmupPistonEngine = async () => {
-    try {
-        console.log("[Piston Warmup] Sending background ping to warm up Piston execution server...");
-        // If an explicit Piston URL is set in env, ping it; otherwise rely on backend proxy
-        const customPistonUrl = process.env.NEXT_PUBLIC_PISTON_URL;
-        if (customPistonUrl) {
-            fetch(`${customPistonUrl}/api/v2/runtimes`, { mode: "no-cors" }).catch(() => { });
-        }
-        // Ping via backend proxy which forwards to process.env.PISTON_URL (defaults to http://localhost:2000)
-        await API.get("/execute/runtimes");
-        console.log("[Piston Warmup] Warmup request sent successfully.");
-    } catch (err) {
-        console.warn("[Piston Warmup] Warmup ping completed with response or waking up container:", err);
-    }
+    const pistonUrl = (process.env.NEXT_PUBLIC_PISTON_URL || "https://piston-4hy6.onrender.com").replace(/\/$/, "");
+
+    // Fire a lightweight request directly to Piston so Render can wake it up.
+    // no-cors is intentional: the warm-up only needs to reach Render; the app
+    // does not need to read the response or depend on Piston's CORS settings.
+    void fetch(`${pistonUrl}/api/v2/runtimes`, {
+        method: "GET",
+        mode: "no-cors",
+        cache: "no-store",
+    }).catch(() => {
+        // Keep startup silent if the warm-up request cannot be sent.
+    });
 };
 
 export const getExecutionResult = () => useCodeEditorStore.getState().executionResult;

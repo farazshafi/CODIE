@@ -1,3 +1,4 @@
+import { examWorkspaceService } from "./container";
 import http from 'http';
 import app from './app';
 import { ENV } from './config/env';
@@ -12,12 +13,15 @@ const startServer = async () => {
     try {
         await connectDB();
 
+
         if (shouldRunBackgroundJobs) {
+            await examWorkspaceService.startWorker();
             await import("./bullmq/schedulers/subscriptionScheduler").then((module) => module.scheduleSubscriptionJobs());
             await import("./bullmq/workers/subscriptionWorker");
             logger.info("Embedded worker and scheduler enabled");
         } else {
             logger.info("Embedded worker and scheduler disabled (RUN_BACKGROUND_JOBS=false)");
+            logger.info("Exam submissions will remain queued unless a standalone grading worker is running");
         }
 
         const server = http.createServer(app);
@@ -25,6 +29,16 @@ const startServer = async () => {
         const socketManager = new SocketManager(server);
         socketManager.initialize();
 
+        let shuttingDown = false;
+        const shutdown = async () => {
+            if (shuttingDown) return; shuttingDown = true;
+            server.close();
+            await examWorkspaceService.stopWorker();
+            if (shouldRunBackgroundJobs) await import('./bullmq/workers/subscriptionWorker').then(module => module.default.close());
+            process.exit(0);
+        };
+        process.once('SIGTERM', () => void shutdown());
+        process.once('SIGINT', () => void shutdown());
         server.listen(PORT, () => {
             logger.info(`Server running on port ${PORT}`);
         });

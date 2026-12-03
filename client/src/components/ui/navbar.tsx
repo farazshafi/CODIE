@@ -3,7 +3,7 @@ import Image from "next/image";
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from "react";
 import Logo from "../../../public/logo.png";
 import Link from "next/link";
-import { Menu, X, LogOut, User, LogIn, Banknote, Bell, CircleX, CircleCheckBig } from "lucide-react";
+import { Menu, X, LogOut, User, Banknote, Bell, CircleX, CircleCheckBig, House, Compass, Star, CreditCard, PanelLeftClose, PanelLeftOpen, UsersRound } from "lucide-react";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -57,6 +57,7 @@ const Navbar = forwardRef((props: NavbarProps, ref) => {
 
     const pathname = usePathname();
     const [isOpen, setIsOpen] = useState(false);
+    const [isCollapsed, setIsCollapsed] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [notificationOpen, setNotificationOpen] = useState(false);
     const [sendedData, setSendedData] = useState<RequestData[]>([]);
@@ -64,6 +65,17 @@ const Navbar = forwardRef((props: NavbarProps, ref) => {
     const [recivedInvitation, setRecivedInvitation] = useState<InvitationData[]>([]);
     const [hasNewNotifications, setHasNewNotifications] = useState(false);
     const [notificationCount, setNotificationCount] = useState(0);
+
+    useEffect(() => {
+        const collapsed = localStorage.getItem("codie-dashboard-sidebar-collapsed") === "true";
+        setIsCollapsed(collapsed);
+        document.documentElement.style.setProperty("--dashboard-sidebar-width", collapsed ? "5rem" : "16rem");
+    }, []);
+
+    useEffect(() => {
+        document.documentElement.style.setProperty("--dashboard-sidebar-width", isCollapsed ? "5rem" : "16rem");
+        localStorage.setItem("codie-dashboard-sidebar-collapsed", String(isCollapsed));
+    }, [isCollapsed]);
 
 
 
@@ -253,163 +265,80 @@ const Navbar = forwardRef((props: NavbarProps, ref) => {
         );
     }
 
+    const links = [
+        { href: "/dashboard", label: "Home", icon: House },
+        { href: "/classrooms", label: "Classrooms", icon: UsersRound },
+        { href: "/discover", label: "Discover", icon: Compass },
+        { href: "/starred", label: "Starred", icon: Star },
+        { href: "/plan", label: "Plan", icon: CreditCard },
+    ];
+    const isNavigationActive = (href: string) => pathname === href || (href === "/classrooms" && pathname.startsWith("/classrooms/"));
+    const navigation = (mobile = false) => links.map(({ href, label, icon: Icon }) => (
+        <Link key={href} href={href} onClick={() => mobile && setIsOpen(false)}
+            title={!mobile && isCollapsed ? label : undefined}
+            aria-label={!mobile && isCollapsed ? label : undefined}
+            aria-current={isNavigationActive(href) ? "page" : undefined}
+            className={`flex items-center rounded-xl px-3 py-2.5 text-sm transition-colors ${isCollapsed && !mobile ? "justify-center" : "gap-3"} ${isNavigationActive(href) ? "bg-green-400/15 text-green-300 font-semibold" : "text-gray-300 hover:bg-white/5 hover:text-white"}`}>
+            <Icon size={18} />{(!isCollapsed || mobile) && label}
+        </Link>
+    ));
+    const profileMenu = (
+        <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+                <Button variant="outline" title={isCollapsed ? user?.name || "Account" : undefined} aria-label={isCollapsed ? user?.name || "Account" : undefined} className={`w-full border-white/10 bg-white/5 text-white hover:bg-white/10 ${isCollapsed ? "justify-center px-1" : "justify-start"}`}>
+                    <Avatar className={isCollapsed ? "h-8 w-8" : "mr-2 h-8 w-8"}><AvatarImage src={user?.avatar || ""} /><AvatarFallback className="bg-green-700 text-white font-bold">{user?.name?.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2) || "U"}</AvatarFallback></Avatar>
+                    {!isCollapsed && <span className="truncate">{user?.name || "Account"}</span>}
+                </Button>
+            </DropdownMenuTrigger>
+            {user && <DropdownMenuContent align="start" className="w-56">
+                <DropdownMenuGroup>
+                    <DropdownMenuItem onClick={() => router.push("/profile")}><User /><span>Profile</span></DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => router.push("/plan")}><Banknote /><span>Plan</span></DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={handleLogout}><LogOut /><span>Log out</span></DropdownMenuItem>
+            </DropdownMenuContent>}
+        </DropdownMenu>
+    );
+    const notifications = (
+        <DropdownMenu open={notificationOpen} onOpenChange={handleNotificationOpen}>
+            <DropdownMenuTrigger asChild>
+                <button aria-label="Notifications" className="relative flex h-10 w-10 items-center justify-center rounded-xl text-white hover:bg-white/10">
+                    <Bell size={21} className={hasNewNotifications ? "animate-pulse" : ""} />
+                    {notificationCount > 0 && <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] text-white">{notificationCount}</span>}
+                </button>
+            </DropdownMenuTrigger>
+            {notificationMenuContent}
+        </DropdownMenu>
+    );
+
     return (
-        <nav className="text-white bg-primary px-5 py-4">
-
-            {/* Top Navbar Row */}
-            <div className="flex justify-between items-center">
-                <Link href="/dashboard">
-                    <div className="flex items-center cursor-pointer">
-                        <Image src={Logo} alt="logo" className="w-[80px]" />
-                        <p className="text-2xl font-semibold mt-2">
-                            COD<span className="text-green-400 font-semibold">IE</span>
-                        </p>
-                    </div>
+        <>
+            <aside className={`hidden md:flex fixed inset-y-0 left-0 z-40 flex-col border-r border-white/10 bg-[#15171b] py-6 text-white transition-[width,padding] duration-200 ${isCollapsed ? "w-20 px-2" : "w-64 px-4"}`}>
+                <Link href="/dashboard" title="CODIE home" className={`mb-8 flex items-center gap-2 ${isCollapsed ? "justify-center" : "px-2"}`}>
+                    <Image src={Logo} alt="" className="w-11" />
+                    {!isCollapsed && <span className="text-xl font-semibold">COD<span className="text-green-400">IE</span></span>}
                 </Link>
-
-                {/* Desktop Links */}
-                <div className="hidden md:flex gap-10">
-                    <Link href="/dashboard" className={isActive("/dashboard") ? "text-green-400 font-bold" : ""}>Home</Link>
-                    <Link href="/discover" className={isActive("/discover") ? "text-green-400 font-bold" : ""}>Discover</Link>
-                    <Link href="/starred" className={isActive("/starred") ? "text-green-400 font-bold" : ""}>Starred</Link>
-                    <Link href="/plan" className={isActive("/plan") ? "text-green-400 font-bold" : ""}>Plan</Link>
-                </div>
-
-                {/* Right Side Actions Container (Single Bell instance for both mobile & desktop) */}
-                <div className="flex space-x-3 items-center text-black">
-                    {/* Notification Bell */}
-                    <DropdownMenu open={notificationOpen} onOpenChange={handleNotificationOpen}>
-                        <DropdownMenuTrigger asChild>
-                            <div className="relative flex items-center justify-center cursor-pointer p-1">
-                                <Bell
-                                    size={28}
-                                    className={`text-white ${hasNewNotifications ? 'animate-pulse' : ''}`}
-                                />
-                                {notificationCount > 0 && (
-                                    <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-red-500 text-xs text-white flex items-center justify-center">
-                                        {notificationCount}
-                                    </span>
-                                )}
-                            </div>
-                        </DropdownMenuTrigger>
-                        {notificationMenuContent}
-                    </DropdownMenu>
-
-                    {/* Desktop Profile Button (Hidden on Mobile) */}
-                    <div className="hidden md:block">
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                {user && user.token ? (
-                                    <Button variant="outline">
-                                        {user.name}
-                                        <Avatar className="ml-2">
-                                            <AvatarImage src={user.avatar || ""} />
-                                            <AvatarFallback className="bg-green-700 text-white font-bold">
-                                                {user.name?.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2) || "U"}
-                                            </AvatarFallback>
-                                        </Avatar>
-                                    </Button>
-                                ) : (
-                                    <Link href="/login">
-                                        <Button variant="outline">
-                                            <LogIn />
-                                            Log In
-                                        </Button>
-                                    </Link>
-                                )}
-                            </DropdownMenuTrigger>
-
-                            {user && (
-                                <DropdownMenuContent className="w-56">
-                                    <DropdownMenuGroup>
-                                        <DropdownMenuItem onClick={() => router.push("/profile")}>
-                                            <User />
-                                            <span>Profile</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem onClick={() => router.push("/plan")}>
-                                            <Banknote />
-                                            <span>Plan</span>
-                                        </DropdownMenuItem>
-                                    </DropdownMenuGroup>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem onClick={handleLogout}>
-                                        <LogOut />
-                                        <span>Log out</span>
-                                    </DropdownMenuItem>
-                                </DropdownMenuContent>
-                            )}
-                        </DropdownMenu>
-                    </div>
-
-                    {/* Mobile Hamburger Menu Button (Hidden on Desktop) */}
-                    <button
-                        className="md:hidden cursor-pointer text-white p-1"
-                        onClick={() => setIsOpen(!isOpen)}
-                    >
-                        {isOpen ? <X size={28} /> : <Menu size={28} />}
+                <div className={`mb-3 flex items-center ${isCollapsed ? "justify-center" : "justify-between px-3"}`}>
+                    {!isCollapsed && <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-500">Workspace</p>}
+                    <button type="button" onClick={() => setIsCollapsed((value) => !value)} aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"} title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"} className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-white/10 hover:text-white">
+                        {isCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
                     </button>
                 </div>
-            </div>
-
-            {/* Mobile Menu */}
-            <div
-                className={`md:hidden overflow-hidden transition-all duration-300 ${isOpen ? "max-h-[500px] opacity-100 mt-4" : "max-h-0 opacity-0"
-                    }`}
-            >
-                <div className="flex flex-col space-y-4">
-                    <Link href="/dashboard">Home</Link>
-                    <Link href="/discover">Discover</Link>
-                    <Link href="/plan">Plan</Link>
-                    <Link href="/starred">Starred</Link>
-
-                    {/* Profile Section */}
-                    <div className="text-black">
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                {user && user.token ? (
-                                    <Button variant="outline" className="w-full">
-                                        {user.name}
-                                        <Avatar className="ml-2">
-                                            <AvatarImage src={user.avatar || ""} />
-                                            <AvatarFallback className="bg-green-700 text-white font-bold">
-                                                {user.name?.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2) || "U"}
-                                            </AvatarFallback>
-                                        </Avatar>
-                                    </Button>
-                                ) : (
-                                    <Link href="/login">
-                                        <Button variant="outline" className="w-full">
-                                            <LogIn />
-                                            Log In
-                                        </Button>
-                                    </Link>
-                                )}
-                            </DropdownMenuTrigger>
-
-                            {user && (
-                                <DropdownMenuContent className="w-56">
-                                    <DropdownMenuGroup>
-                                        <DropdownMenuItem onClick={() => router.push("/profile")}>
-                                            <User />
-                                            <span>Profile</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem onClick={() => router.push("/plan")}>
-                                            <Banknote />
-                                            <span>Plan</span>
-                                        </DropdownMenuItem>
-                                    </DropdownMenuGroup>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem onClick={handleLogout}>
-                                        <LogOut />
-                                        <span>Log out</span>
-                                    </DropdownMenuItem>
-                                </DropdownMenuContent>
-                            )}
-                        </DropdownMenu>
-                    </div>
+                <nav aria-label="Dashboard navigation" className="flex flex-col gap-1">{navigation()}</nav>
+                <div className={`mt-auto flex items-center border-t border-white/10 pt-4 ${isCollapsed ? "flex-col gap-2" : "gap-2"}`}>
+                    {notifications}
+                    <div className="min-w-0 flex-1">{profileMenu}</div>
                 </div>
-            </div>
-        </nav>
+            </aside>
+            <header className="sticky top-0 z-40 border-b border-white/10 bg-[#15171b] px-4 py-3 text-white md:hidden">
+                <div className="flex items-center justify-between">
+                    <Link href="/dashboard" className="flex items-center gap-2"><Image src={Logo} alt="" className="w-9" /><span className="text-lg font-semibold">COD<span className="text-green-400">IE</span></span></Link>
+                    <div className="flex items-center gap-2">{notifications}<button aria-label={isOpen ? "Close navigation" : "Open navigation"} aria-expanded={isOpen} className="rounded-xl p-2 hover:bg-white/10" onClick={() => setIsOpen(!isOpen)}>{isOpen ? <X size={22} /> : <Menu size={22} />}</button></div>
+                </div>
+                {isOpen && <div className="mt-4 flex flex-col gap-1 border-t border-white/10 pt-3"><nav aria-label="Dashboard navigation" className="flex flex-col gap-1">{navigation(true)}</nav>{user && <div className="mt-2 border-t border-white/10 pt-3">{profileMenu}</div>}</div>}
+            </header>
+        </>
     );
 })
 

@@ -17,10 +17,26 @@ import starredRouter from "./routes/StarredRouter";
 import { attachLogger } from "./utils/loggerContext";
 import commentRouter from "./routes/commentRouter";
 import executeRouter from "./routes/executeRouter";
+import { classroomMediaService, socketEventPublisher } from "./container";
+import { HttpError } from "./utils/HttpError";
+import classroomRouter from "./routes/classroomRouter";
 import cors from "cors";
 import { getAllowedOrigins, isOriginAllowed } from "./config/origins";
 
 const app = express();
+
+app.post("/api/livekit/webhook", express.raw({ type: ["application/webhook+json", "application/json"], limit: "64kb" }), async (req, res) => {
+  const token = req.get("authorization")?.replace(/^Bearer\s+/i, "");
+  if (!token || !Buffer.isBuffer(req.body)) { res.sendStatus(401); return; }
+  try {
+    const activity = await classroomMediaService.handleWebhook(token, req.body);
+    if (activity) socketEventPublisher.publishClassroomEvent(activity.classroomId, "classroom:media:activity", activity);
+    res.sendStatus(204);
+  } catch (error) {
+    res.sendStatus(error instanceof HttpError && error.statusCode === 403 ? 403 : 503);
+  }
+});
+
 const allowedOrigins = getAllowedOrigins();
 const corsOptions: cors.CorsOptions = {
   credentials: true,
@@ -37,6 +53,7 @@ const corsOptions: cors.CorsOptions = {
 app.use(cors(corsOptions));
 app.options("*", cors(corsOptions));
 app.use(cookieParser())
+app.use("/api/classrooms/:id/exam", express.json({ limit: "1mb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }))
 app.use(attachLogger)
@@ -54,6 +71,7 @@ app.get("/api/health", (_req, res) => {
 app.use("/api", userRouter);
 app.use("/api/project", projectRouter);
 app.use("/api/room", roomRouter);
+app.use("/api/classrooms", classroomRouter);
 app.use("/api/message", messageRouter);
 app.use("/api/request", requestRouter);
 app.use("/api/invitation", invitationRouter);

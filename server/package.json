@@ -18,7 +18,8 @@
     "seed:comment": "ts-node --transpile-only src/seed/commentSeed.ts",
     "seed:payment": "ts-node --transpile-only src/seed/paymentSeed.ts",
     "seed:starred": "ts-node --transpile-only src/seed/starredSeed.ts",
-    "test": "tsx --test src/sockets/collaboration.test.ts src/sockets/collaboration.socket.test.ts"
+    "test": "tsx --test src/sockets/collaboration.test.ts src/sockets/collaboration.socket.test.ts src/services/classroom.communication.test.ts src/services/exam.results.test.ts src/services/exam.function.test.ts",
+    "test:exam-integration": "node test/exam-integration.cjs"
   },
   "keywords": [],
   "author": "",

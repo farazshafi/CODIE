@@ -1,0 +1,85 @@
+import { Socket } from "socket.io";
+import { IEventHandler } from "./EventHandler";
+import { ClassroomRepository } from "../../repositories/ClassroomRepository";
+import { IClassroomService } from "../../services/interface/IClassroomService";
+import { SocketEventPublisher } from "../SocketEventPublisher";
+import { ClassroomPresenceRepository } from "../repositories/ClassroomPresenceRepository";
+import { isClassroomInExam } from "../../models/ClassroomModel";
+
+type ClassroomSocketData = { classroomId?: string };
+
+export class ClassroomEvents implements IEventHandler {
+  constructor(
+    private readonly service: IClassroomService,
+    private readonly repo: ClassroomRepository,
+    private readonly publisher: SocketEventPublisher,
+    private readonly presence: ClassroomPresenceRepository,
+  ) { }
+
+  register(socket: Socket): void {
+    socket.on("classroom:chat:typing", (data: { classroomId?: string; typing?: boolean }) => {
+      void (async () => {
+        const id = data?.classroomId;
+        const userId = socket.data.userId as string;
+        if (!id || !userId || !(await this.service.canAccess(id, userId))) return;
+        const classroom = await this.repo.findById(id);
+        if (!classroom || classroom.status !== "active" || isClassroomInExam(classroom) || (classroom.ownerId.toString() !== userId && classroom.allowStudentMessages === false)) return;
+        const now = Date.now();
+        if (data.typing && now - (socket.data.lastClassroomTypingAt || 0) < 1000) return;
+        socket.data.lastClassroomTypingAt = now;
+        socket.to(`classroom:${id}`).emit("classroom:chat:typing", { classroomId: id, userId, userName: socket.data.userName || "Participant", typing: Boolean(data.typing) });
+      })().catch(() => undefined);
+    });
+    socket.on("classroom:subscribe", (data: { classroomId?: string }, ack?: (result: unknown) => void) => {
+      void this.subscribe(socket, data?.classroomId, ack);
+    });
+    socket.on("classroom:unsubscribe", (data: { classroomId?: string }) => {
+      void this.unsubscribe(socket, data?.classroomId);
+    });
+  }
+
+  async onDisconnect(socket: Socket): Promise<void> {
+    const rooms = (socket.data.classroomRooms || []) as string[];
+    await Promise.all(rooms.map((classroomId) => this.removeSocket(classroomId, socket)));
+  }
+
+  private async subscribe(socket: Socket, classroomId: string | undefined, ack?: (result: unknown) => void) {
+    const userId = socket.data.userId as string | undefined;
+    if (!userId || !classroomId || !(await this.service.canAccess(classroomId, userId))) {
+      ack?.({ ok: false, error: "You do not have access to this classroom" });
+      return;
+    }
+    const priorRoom = (socket.data as ClassroomSocketData).classroomId;
+    if (priorRoom && priorRoom !== classroomId) await this.unsubscribe(socket, priorRoom);
+
+    const priorUsers = new Set(await this.presence.onlineUserIds(classroomId));
+    await this.presence.add(classroomId, socket.id, userId);
+    await socket.join(`classroom:${classroomId}`);
+    (socket.data as ClassroomSocketData).classroomId = classroomId;
+    socket.data.classroomRooms = [...new Set([...(socket.data.classroomRooms as string[] || []), classroomId])];
+    if (!priorUsers.has(userId)) {
+      this.publisher.publishClassroomEvent(classroomId, "classroom:participant-joined", { classroomId, userId });
+      await this.repo.markSeen(classroomId, userId);
+    }
+    socket.emit("classroom:state", await this.service.get(classroomId, userId));
+    ack?.({ ok: true });
+  }
+
+  private async unsubscribe(socket: Socket, classroomId: string | undefined) {
+    if (!classroomId) return;
+    await socket.leave(`classroom:${classroomId}`);
+    await this.removeSocket(classroomId, socket);
+  }
+
+  private async removeSocket(classroomId: string, socket: Socket) {
+    const userId = socket.data.userId as string | undefined;
+    const removed = await this.presence.remove(classroomId, socket.id);
+    const stillPresent = userId && await this.presence.isOnline(classroomId, userId);
+    if (removed > 0 && userId && !stillPresent) {
+      this.publisher.publishClassroomEvent(classroomId, "classroom:participant-left", { classroomId, userId });
+      await this.repo.markSeen(classroomId, userId);
+    }
+    socket.data.classroomRooms = ((socket.data.classroomRooms as string[] || []).filter((id) => id !== classroomId));
+    if ((socket.data as ClassroomSocketData).classroomId === classroomId) delete (socket.data as ClassroomSocketData).classroomId;
+  }
+}

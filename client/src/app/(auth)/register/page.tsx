@@ -18,6 +18,7 @@ import Loading from "@/components/Loading";
 import { getUserSubscriptionApi } from "@/apis/userSubscriptionApi";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
+import { getAuthReturnPath } from "@/lib/authRedirect";
 
 interface ApiError extends Error {
   response?: {
@@ -47,7 +48,7 @@ const Page = () => {
     onSuccess: (data) => {
       toast.info(data.message || "OTP sent to email");
       localStorage.setItem("tempMail", email)
-      router.push("/otp");
+      router.push(`/otp?redirect=${encodeURIComponent(getAuthReturnPath())}`);
     },
 
     onError: (e: ApiError) => {
@@ -83,7 +84,7 @@ const Page = () => {
         isAdmin: data.data.isAdmin,
       })
       getSubscription(data.data.id)
-      router.push("/dashboard")
+      router.push(getAuthReturnPath())
     },
     onError: (e: ApiError) => {
       console.log("Error:", e?.response?.data);
@@ -139,7 +140,7 @@ const Page = () => {
 
   useEffect(() => {
     if (user && user.token) {
-      router.push("/dashboard");
+      router.push(getAuthReturnPath());
     } else {
       setCheckingAuth(false);
     }
@@ -280,7 +281,7 @@ const Page = () => {
 
             <div className="mt-4 text-center text-sm text-gray-600">
               Already have an account?
-              <Link href={"/login"}>
+              <Link href={`/login?redirect=${encodeURIComponent(getAuthReturnPath())}`}>
                 <p className="mygreen inline ml-2 font-medium hover:underline">
                   Sign in
                 </p>

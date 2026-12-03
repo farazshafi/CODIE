@@ -2,8 +2,7 @@
 
 ## 1) Render services
 
-Use `render.yaml` at repo root to provision:
-- `codie-api` (single web service, free-tier friendly)
+Use the existing Render web service for the API.
 
 Service builds from `server/` with:
 - Build: `npm ci && npm run build`
@@ -28,14 +27,19 @@ Set these on the API service:
 - `CLOUDINARY_API_KEY`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_SECRET`
 - `RAZORPAY_KEY_ID`, `RAZORPAY_SECRET_ID`
 - `PISTON_URL` (if remote piston service is used)
+- `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` (for classroom calls). See [LiveKit Cloud setup](CLASSROOM_MEDIA_DEPLOYMENT.md).
 
 ## 3) Vercel environment variables (client)
+
+Set Vercel's Root Directory to `client` so installs use `client/package.json` and its lockfile. For local development, run `npm install --prefix client` from the repository root when client dependencies change.
 
 Set in Vercel project:
 - `NEXT_PUBLIC_API_BASE_URL=https://<render-api-domain>/api`
 - `NEXT_PUBLIC_SOCKET_URL=https://<render-api-domain>`
 - `API_BASE_URL=https://<render-api-domain>/api`
 - `NEXT_PUBLIC_RAZORPAY_KEY_ID`
+
+Classroom calls use the existing Render API and Socket.IO URLs. Vercel needs no LiveKit environment variables.
 
 ## 4) CORS/Auth behavior now enforced
 

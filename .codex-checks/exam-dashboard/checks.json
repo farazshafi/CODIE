@@ -1,0 +1,6 @@
+{
+  "passed": true,
+  "media": "simulated SFU tracks with real scoped token issuance",
+  "backend": "actual exam service and Socket.IO handlers with isolated MongoDB, in-memory Redis dependency",
+  "checks": 18
+}
