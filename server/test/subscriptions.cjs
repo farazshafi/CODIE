@@ -1,0 +1,112 @@
+const test=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+Object.assign(process.env,{ACCESS_TOKEN_SECRET:'subscription-test-token-secret',RAZORPAY_KEY_ID:'rzp_test_local',RAZORPAY_SECRET_ID:'local-secret',RAZORPAY_WEBHOOK_SECRET:'webhook-secret',REDIS_LOCAL:'true'});
+require('../node_modules/tsx/dist/cjs/index.cjs');
+const mongoose=require('../node_modules/mongoose');
+const {entitlements,usagePeriod,addMonth}=require('../src/services/EntitlementService');
+const {billing,validSignature,subscriptionChange}=require('../src/services/BillingService');
+const {migrateSubscriptions}=require('../src/services/subscriptionMigration');
+const Sub=require('../src/models/SubscriptionModel').default,UserSub=require('../src/models/UserSubscriptionModel').default;
+const {UsageModel}=require('../src/models/UsageModel'),{BillingOrder}=require('../src/models/BillingOrderModel');
+const Payment=require('../src/models/PaymentModel').default;
+const {razorpayInstance:razorpay}=require('../src/config/razorpay');
+const dbName='codie_subscription_test_'+Date.now();
+let replica=false;let apiServer;let base;
+process.env.ACCESS_TOKEN_SECRET='subscription-test-token-secret';
+test.before(async()=>{await mongoose.connect(process.env.SUBSCRIPTION_TEST_MONGO_URL||'mongodb://127.0.0.1:27017',{dbName,serverSelectionTimeoutMS:4000});replica=!!(await mongoose.connection.db.admin().command({hello:1})).setName;await migrateSubscriptions();await BillingOrder.init();await Payment.init();});
+test.after(async()=>{assert.ok(mongoose.connection.name===dbName&&dbName.startsWith('codie_subscription_test_'));if(apiServer)await new Promise(resolve=>apiServer.close(resolve));require('../src/config/redis').default.disconnect();await mongoose.connection.dropDatabase();await mongoose.disconnect();});
+const uid=()=>new mongoose.Types.ObjectId().toString();
+test('month/day boundaries and month-end renewal',()=>{assert.equal(usagePeriod('classrooms',new Date('2026-12-31T23:59:59Z')),'2026-12');assert.equal(usagePeriod('personalExecutions',new Date('2027-01-01T00:00:00Z')),'2027-01-01');assert.equal(addMonth(new Date('2027-01-31T12:00:00Z')).toISOString(),'2027-02-28T12:00:00.000Z');});
+test('legacy plan migration preserves IDs and admin edits',async()=>{const pro=await Sub.findOne({name:'Pro'});await Sub.updateOne({_id:pro._id},{$set:{maxProjects:17}});await migrateSubscriptions();assert.equal((await Sub.findById(pro._id)).maxProjects,17);await Sub.updateOne({_id:pro._id},{$set:{maxProjects:15}});});
+test('concurrent usage never exceeds Free daily quota and old periods do not count',async()=>{const user=uid();await entitlements.current(user);await UsageModel.create({userId:user,metric:'personalExecutions',period:'2000-01-01',count:999});const results=await Promise.allSettled(Array.from({length:60},()=>entitlements.consume(user,'personalExecutions')));assert.equal(results.filter(r=>r.status==='fulfilled').length,30);assert.equal(results.filter(r=>r.status==='rejected').length,30);assert.equal((await UsageModel.findOne({userId:user,period:usagePeriod('personalExecutions')})).count,30);});
+test('monthly classroom and AI quotas are isolated per user and metric',async()=>{const a=uid(),b=uid();await entitlements.current(a);await entitlements.current(b);for(let i=0;i<3;i++)await entitlements.consume(a,'classrooms');await assert.rejects(()=>entitlements.consume(a,'classrooms'),{statusCode:429});await entitlements.consume(b,'classrooms');for(let i=0;i<5;i++)await entitlements.consume(a,'aiGenerations');await assert.rejects(()=>entitlements.consume(a,'aiGenerations'),{statusCode:429});});
+test('missing/Google subscriptions get Free and expiry cannot retain paid access',async()=>{const user=uid(),free=await Sub.findOne({name:'Free'}),pro=await Sub.findOne({name:'Pro'});const {sub}=await entitlements.current(user);assert.equal(String(sub.planId),String(free._id));await UserSub.updateOne({_id:sub._id},{$set:{planId:pro._id,endDate:new Date(Date.now()-1000)}});const current=await entitlements.current(user);assert.equal(current.plan.name,'Free');assert.equal(current.sub.endDate,null);await assert.rejects(()=>UserSub.create({userId:user,planId:free._id,isActive:true}),{code:11000});});
+test('prepaid downgrade starts at old expiry and cannot grant a fresh month after an outage',async()=>{const user=uid(),team=await Sub.findOne({name:'Team'}),pro=await Sub.findOne({name:'Pro'});const {sub}=await entitlements.current(user);const old=new Date(Date.now()-86400000);await UserSub.updateOne({_id:sub._id},{$set:{planId:team._id,nextPlan:pro._id,endDate:old}});let c=await entitlements.current(user);assert.equal(c.plan.name,'Pro');assert.equal(c.sub.endDate.toISOString(),addMonth(old).toISOString());await UserSub.updateOne({_id:sub._id},{$set:{planId:team._id,nextPlan:pro._id,endDate:new Date('2000-01-01')}});c=await entitlements.current(user);assert.equal(c.plan.name,'Free');});
+test('signature validation rejects tampering and verifies the exact raw body',()=>{const raw=Buffer.from('{ "event": "payment.captured" }');const signature=crypto.createHmac('sha256','secret').update(raw).digest('hex');assert.ok(validSignature(raw,signature,'secret'));assert.ok(!validSignature(Buffer.from('{"event":"payment.captured"}'),signature,'secret'));assert.ok(!validSignature(raw,'a','secret'));});
+test('upgrade, renewal and paid downgrade preserve correct dates',()=>{const now=new Date('2026-12-03'),end=new Date('2026-12-20'),start=new Date('2026-11-20');const sub={planId:'pro',startDate:start,endDate:end};assert.equal(subscriptionChange(sub,499,{_id:'team',pricePerMonth:999},now).startDate,now);assert.equal(subscriptionChange(sub,499,{_id:'pro',pricePerMonth:499},now).endDate.toISOString(),'2027-01-20T00:00:00.000Z');const down=subscriptionChange(sub,499,{_id:'free',pricePerMonth:0},now);assert.equal(down.nextPlan,'free');assert.equal(down.endDate,undefined);});
+test('server creates price from plan and rejects another buyer or underpayment',async()=>{const user=uid(),pro=await Sub.findOne({name:'Pro'});let requested;razorpay.orders.create=async options=>{requested=options;return {id:'order_test'};};const order=await billing.create(user,String(pro._id));assert.equal(requested.amount,49900);assert.equal(order.currency,'INR');const sign=crypto.createHmac('sha256',process.env.RAZORPAY_SECRET_ID).update(order.id+'|pay_test').digest('hex');await assert.rejects(()=>billing.verify(uid(),order.id,'pay_test',sign),{statusCode:404});razorpay.payments.fetch=async()=>({order_id:order.id,status:'captured',amount:100,currency:'INR'});razorpay.orders.fetch=async()=>({status:'paid',amount:49900});await assert.rejects(()=>billing.verify(user,order.id,'pay_test',sign),{statusCode:409});assert.equal(await Payment.countDocuments({transactionId:'pay_test'}),0);});
+test('callback and duplicate webhook activate exactly once with rollback',async t=>{if(!replica){t.skip('Requires SUBSCRIPTION_TEST_MONGO_URL pointing to a replica set');return;}const order=await BillingOrder.findOne({orderId:'order_test'});razorpay.payments.fetch=async()=>({order_id:order.orderId,status:'captured',amount:49900,currency:'INR'});const sign=crypto.createHmac('sha256',process.env.RAZORPAY_SECRET_ID).update(order.orderId+'|pay_test').digest('hex');const raw=Buffer.from(JSON.stringify({event:'payment.captured',payload:{payment:{entity:{order_id:order.orderId,id:'pay_test'}}}}));const webhookSig=crypto.createHmac('sha256',process.env.RAZORPAY_WEBHOOK_SECRET).update(raw).digest('hex');await Promise.all([billing.verify(order.userId,order.orderId,'pay_test',sign),billing.webhook(raw,webhookSig)]);const first=(await entitlements.current(order.userId)).sub;await billing.webhook(raw,webhookSig);assert.equal((await entitlements.current(order.userId)).sub.endDate.toISOString(),first.endDate.toISOString());assert.equal(await Payment.countDocuments({transactionId:'pay_test'}),1);
+const next=await BillingOrder.create({orderId:'order_rollback',userId:uid(),planId:order.planId,amount:49900,currency:'INR'});razorpay.payments.fetch=async()=>({order_id:next.orderId,status:'captured',amount:49900,currency:'INR'});const original=Payment.create;Payment.create=async()=>{throw Error('write failure');};await assert.rejects(()=>billing.settle(next.orderId,'pay_rollback'),/write failure/);Payment.create=original;assert.equal((await entitlements.current(next.userId)).plan.name,'Free');assert.ok(!(await BillingOrder.findById(next._id)).processedAt);});
+
+test('HTTP endpoints reject anonymous execution, ignore forged identities and use server prices',async()=>{
+ const app=require('../src/app').default;
+ const container=require('../src/container');
+ const User=require('../src/models/UserModel').default;
+ const user=await User.create({name:'Quota test',email:uid()+'@example.test',googleId:uid()});
+ const other=await User.create({name:'Other',email:uid()+'@example.test',googleId:uid()});
+ const pro=await Sub.findOne({name:'Pro'});await entitlements.current(String(user._id));const {sub:otherSub}=await entitlements.current(String(other._id));await UserSub.updateOne({_id:otherSub._id},{$set:{planId:pro._id,endDate:new Date(Date.now()+86400000)}});
+ const redis=require('../src/config/redis').default;if(redis.status!=='ready')await new Promise(resolve=>redis.once('ready',resolve));
+ apiServer=require('node:http').createServer(app);await new Promise(resolve=>apiServer.listen(0,'127.0.0.1',resolve));base='http://127.0.0.1:'+apiServer.address().port;
+ const token=require('../node_modules/jsonwebtoken').sign({id:String(user._id)},process.env.ACCESS_TOKEN_SECRET,{expiresIn:'5m'});
+ const post=(url,body,authenticated=true)=>fetch(base+url,{method:'POST',headers:{'content-type':'application/json',...(authenticated?{authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});
+ assert.equal((await post('/api/execute',{},false)).status,401);
+ assert.equal((await fetch(base+'/api/userSubscription/get_subscription/'+String(other._id),{headers:{authorization:'Bearer '+token}})).status,403);
+ assert.equal((await post('/api/userSubscription/downgrade_to_free',{userId:String(other._id)})).status,200);
+ assert.equal((await UserSub.findById(otherSub._id)).nextPlan,null);
+ let price;razorpay.orders.create=async options=>{price=options.amount;return {id:'order_route'};};
+ const response=await post('/api/userSubscription/subscribe',{planId:String(pro._id),amount:1,currency:'USD',userId:String(other._id)});assert.equal(response.status,201);assert.equal(price,49900);assert.equal((await BillingOrder.findOne({orderId:'order_route'})).userId,String(user._id));
+ let executions=0;container.pistonExecutionService.execute=async()=>{executions++;return {status:200,data:{run:{output:'ok'}}};};
+ await UsageModel.updateOne({userId:String(user._id),metric:'personalExecutions',period:usagePeriod('personalExecutions')},{$set:{count:30}},{upsert:true});
+ assert.equal((await post('/api/execute',{language:'javascript',version:'18.15.0',files:[{content:'console.log(1)'}]})).status,429);assert.equal(executions,0);
+ assert.equal((await post('/api/payment/webhook',{event:'payment.captured'},false)).status,400);
+});
+
+test('classroom creation checks teacher capacity before transaction and generation charges only teacher',async()=>{
+ const {ClassroomService}=require('../src/services/ClassroomService');
+ const {ClassroomExamService}=require('../src/services/ClassroomExamService');
+ const teacher=uid(),student=uid(),id=uid();
+ const classroom={id,ownerId:new mongoose.Types.ObjectId(teacher),status:'active',examPhase:'preparing'};
+ const repo={isValidObjectId:()=>true,findById:async()=>classroom};
+ let charged;
+ const entitlement={current:async()=>({plan:{studentsPerClassroom:5}}),consume:async user=>{charged=user;throw Object.assign(Error('Quota reached'),{statusCode:429});}};
+ const service=new ClassroomService(repo,{}, {}, {}, {},undefined,entitlement);
+ await assert.rejects(()=>service.create(teacher,{name:'Too many',maxParticipants:6,joinPolicy:'automatic'}),{statusCode:403});
+ const exams=new ClassroomExamService(repo,{}, {},undefined,async()=>{throw Error('Provider must not run over quota');},undefined,undefined,entitlement);
+ await assert.rejects(()=>exams.generate(id,student,{}),{statusCode:403});assert.equal(charged,undefined);
+ await assert.rejects(()=>exams.generate(id,teacher,{}),{statusCode:429});assert.equal(charged,teacher);
+});
+
+test('profile insights are private and analytics exclude failed and foreign-currency payments',async()=>{
+ const User=require('../src/models/UserModel').default;
+ const ordinary=await User.create({name:'Profile test',email:uid()+'@example.test',googleId:uid()});
+ const admin=await User.create({name:'Admin test',email:uid()+'@example.test',googleId:uid(),isAdmin:true});
+ const jwt=require('../node_modules/jsonwebtoken');
+ const call=(route,who=ordinary,options={})=>fetch(base+route,{...options,headers:{authorization:'Bearer '+jwt.sign({id:String(who._id),isAdmin:who.isAdmin},process.env.ACCESS_TOKEN_SECRET, {expiresIn:'5m'}),'content-type':'application/json'}});
+ assert.equal((await call('/api/insights/admin/overview')).status,403);
+ const own=await call('/api/insights/profile');assert.equal(own.status,200);const profile=(await own.json()).data;assert.equal(profile.user.email,ordinary.email);assert.ok(!('password'in profile.user));assert.ok(Array.isArray(profile.hostedGraph));
+ assert.equal((await call('/api/insights/profile',ordinary,{method:'PATCH',body:JSON.stringify({name:'Updated',bio:'Teaching JS',github:'https://github.com/example',portfolio:'',isPublic:false})})).status,200);
+ assert.equal((await User.findById(ordinary._id)).bio,'Teaching JS');
+ assert.equal((await call('/api/insights/profile',ordinary,{method:'PATCH',body:JSON.stringify({name:'x',bio:'',github:'javascript:alert(1)',portfolio:'',isPublic:true})})).status,400);
+ const plan=await Sub.findOne({name:'Pro'});
+ for(const [status,currency,amount]of [['completed','INR',499],['failed','INR',999],['completed','USD',100]])await Payment.create({userId:ordinary._id,subscriptionId:plan._id,transactionId:uid(),paymentStatus:status,currency,amount,createdAt:new Date('2026-12-31T23:59:59Z')});
+ const overview=await call('/api/insights/admin/overview?from=2026-12-31&to=2026-12-31',admin);assert.equal(overview.status,200);assert.equal((await overview.json()).data.stats.revenue,499);
+ const users=await call('/api/insights/admin/users?search=%5B',admin);assert.equal(users.status,200);assert.ok(Array.isArray((await users.json()).data.rows));
+});
+
+test('media duplicates and out-of-order webhook events do not inflate duration; sales include the month end',async()=>{
+ const {recordMediaEvent,MediaSession}=require('../src/models/ResourceEventModel');await MediaSession.init();const sid=uid();const event=(type,time)=>({event:type,createdAt:time,room:{name:'classroom-test'},participant:{sid,identity:uid()}});
+ await recordMediaEvent(event('participant_left',1800003600));await recordMediaEvent(event('participant_joined',1800000000));await recordMediaEvent(event('participant_joined',1800000000));const row=await MediaSession.findOne({sid});assert.equal((row.leftAt-row.joinedAt)/60000,60);assert.equal(await MediaSession.countDocuments({sid}),1);
+ const {PaymentRepository}=require('../src/repositories/PaymentRepository');const repo=new PaymentRepository(Payment);const plan=await Sub.findOne({name:'Pro'});await Payment.create({userId:uid(),subscriptionId:plan._id,transactionId:uid(),paymentStatus:'completed',currency:'INR',amount:99,paymentDate:new Date('2026-12-31T23:59:59Z')});const days=await repo.dailySalesReport(2026,12);assert.equal(days.length,31);assert.equal(days[30].revenue,99);const months=await repo.monthlySalesReport(2026);assert.ok(months[11].revenue>=99);
+});
+
+test('previous classrooms paginate and remove only the authenticated user history',async()=>{
+ const User=require('../src/models/UserModel').default,Classroom=require('../src/models/ClassroomModel').default,Participant=require('../src/models/ClassroomParticipantModel').default;
+ const {ClassroomHistoryPreference}=require('../src/models/ClassroomHistoryPreferenceModel');await ClassroomHistoryPreference.init();
+ const teacher=await User.create({name:'Teacher history',email:uid()+'@example.test',googleId:uid()}),student=await User.create({name:'Student history',email:uid()+'@example.test',googleId:uid()}),other=await User.create({name:'Other history',email:uid()+'@example.test',googleId:uid()});
+ const rows=await Classroom.insertMany(Array.from({length:12},(_,i)=>({ownerId:teacher._id,name:'History '+i,joinCode:uid(),language:'JavaScript',maxParticipants:5,joinPolicy:'automatic',status:'ended',endedAt:new Date(Date.UTC(2026,11,1,i))})));
+ await Participant.insertMany(rows.map(r=>({classroomId:r._id,userId:student._id,role:'student',status:'accepted'})));
+ const jwt=require('../node_modules/jsonwebtoken');const request=(who,path,method='GET',body)=>fetch(base+'/api/classrooms'+path,{method,headers:{authorization:'Bearer '+jwt.sign({id:String(who._id)},process.env.ACCESS_TOKEN_SECRET), 'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ let res=await request(student,'/history?page=2&limit=9');assert.equal(res.status,200);let data=(await res.json()).data;assert.equal(data.items.length,3);assert.equal(data.total,12);assert.equal(data.totalPages,2);const target=data.items[0]._id;
+ const attempt=await require('../src/models/ExamAttempt').ExamAttempt.create({classroomId:target,userId:String(student._id),submittedAt:new Date()});
+ assert.equal((await request(other,'/'+target+'/history','DELETE')).status,404);
+ assert.equal((await request(student,'/'+target+'/history','DELETE',{userId:String(teacher._id)})).status,200);
+ assert.equal((await request(student,'/'+target+'/history','DELETE')).status,200);
+ res=await request(student,'/history');data=(await res.json()).data;assert.equal(data.total,11);assert.ok(!data.items.some(r=>r._id===target));
+ assert.equal((await (await request(teacher,'/history')).json()).data.total,12);
+ assert.equal((await request(teacher,'/'+target+'/history','DELETE')).status,200);
+ assert.ok(await Classroom.exists({_id:target}));assert.ok(await Participant.exists({classroomId:target,userId:student._id}));assert.ok(await require('../src/models/ExamAttempt').ExamAttempt.exists({_id:attempt._id}));
+ assert.equal((await ClassroomHistoryPreference.countDocuments({classroomId:target})),2);
+ const live=await Classroom.create({ownerId:teacher._id,name:'Live retained',joinCode:uid(),language:'JavaScript',maxParticipants:5,status:'active'});
+ assert.equal((await request(teacher,'/'+live.id+'/history','DELETE')).status,409);
+ assert.equal((await request(student,'/history?page=0')).status,400);assert.equal((await request(student,'/history?limit=1000')).status,400);
+ for(const row of rows)await request(student,'/'+row.id+'/history','DELETE');data=(await (await request(student,'/history?page=2')).json()).data;assert.equal(data.page,1);assert.equal(data.total,0);assert.deepEqual(data.items,[]);
+});

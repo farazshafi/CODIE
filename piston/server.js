@@ -6,6 +6,12 @@ const os = require('os');
 const app = express();
 
 app.use(express.json());
+app.use('/api/v2/execute',(req,res,next)=>{
+    const key=process.env.PISTON_API_KEY;
+    if(!key && process.env.NODE_ENV==='production')return res.status(503).json({message:'Execution authentication is not configured'});
+    if(key){const expected=Buffer.from('Bearer '+key),actual=Buffer.from(req.get('authorization')||'');if(expected.length!==actual.length||!require('crypto').timingSafeEqual(expected,actual))return res.status(401).json({message:'Unauthorized'});}
+    next();
+});
 
 /**
  * Piston-Lite: A lightweight Piston API for environments like Render.

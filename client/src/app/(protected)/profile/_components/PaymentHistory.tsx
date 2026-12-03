@@ -4,6 +4,7 @@ import { useMutationHook } from '@/hooks/useMutationHook'
 import React, { useEffect, useState } from 'react'
 
 interface Payment {
+  currency?: string;
   paymentDate: string;
   transactionId: string;
   paymentStatus: string;
@@ -60,15 +61,15 @@ const PaymentHistory = () => {
                   <td className="py-3 px-4 text-sm text-gray-300">{payment.paymentDate.slice(0, 10)}</td>
                   <td className="py-3 px-4 text-sm text-gray-300">{payment.transactionId}</td>
                   <td className="py-3 px-4 text-sm">
-                    <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${payment.paymentStatus === 'Completed' ? 'bg-green-100 text-green-800' :
-                      payment.paymentStatus === 'Pending' ? 'bg-yellow-100 text-yellow-800' :
+                    <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${payment.paymentStatus === 'completed' ? 'bg-green-100 text-green-800' :
+                      payment.paymentStatus === 'pending' ? 'bg-yellow-100 text-yellow-800' :
                         'bg-red-100 text-red-800'
                       }`}>
                       {payment.paymentStatus}
                     </span>
                   </td>
                   <td className="py-3 px-4 text-sm text-gray-300">Razorpay</td>
-                  <td className="py-3 px-4 text-sm text-gray-300">${payment.amount.toFixed(2)}</td>
+                  <td className="py-3 px-4 text-sm text-gray-300">{new Intl.NumberFormat('en-IN',{style:'currency',currency:payment.currency&&/^[A-Z]{3}$/.test(payment.currency)?payment.currency:'INR'}).format(payment.amount)}</td>
                   <td className="py-3 px-4 text-sm text-gray-300">{payment.subscriptionId.name}</td>
                 </tr>
               ))
@@ -78,7 +79,7 @@ const PaymentHistory = () => {
 
       </div>
       <Pagination currentPage={currentPage} totalPages={totalPage} setCurrentPage={(page) => {
-        getPaymentHistory({ page: "1", limit: "5" })
+        getPaymentHistory({ page: String(page), limit: "5" })
         setCurrentPage(page)
       }}
       />

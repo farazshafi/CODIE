@@ -18,7 +18,11 @@ export interface ISubscription {
     voice: boolean;
     id: string;
     pricePerMonth: number;
-    maxPrivateProjects: number;
+    maxProjects: number;
+    studentsPerClassroom?:number;
+    classroomsPerMonth?:number;
+    classroomDurationMinutes?:number;
+    aiGenerationsPerMonth?:number;
     nextPlanId: string;
     endDate: Date;
     startDate: Date;

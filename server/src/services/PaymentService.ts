@@ -63,7 +63,7 @@ export class PaymentService implements IPaymentService {
     async getUserPaymentHistory(userId: string, page: number, limit: number): Promise<{ paymentHistory: IPayment[], totalPages: number }> {
         try {
             const skip = (page - 1) * limit;
-            const paymentHistory = await this._paymentRepository.getModel().find({ userId }).populate("subscriptionId", ["name"]).skip(skip).limit(limit);
+            const paymentHistory = await this._paymentRepository.getModel().find({ userId }).populate("subscriptionId", ["name"]).sort({paymentDate:-1,_id:-1}).skip(skip).limit(limit);
             const totalCount = await this._paymentRepository.getModel().countDocuments({ userId });
             const totalPages = Math.ceil(totalCount / limit);
             return { paymentHistory, totalPages };

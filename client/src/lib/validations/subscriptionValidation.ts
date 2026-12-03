@@ -5,16 +5,20 @@ export const createSubscription = z.object({
     _id: z.string().optional(),
     name: z.enum(['Free', 'Pro', 'Team', 'Enterprise']),
     pricePerMonth: z.number().nonnegative(),
-    maxPrivateProjects: z.number().int(),
+    maxProjects: z.number().int(),
+    studentsPerClassroom: z.number().int().min(1).max(1000),
+    classroomsPerMonth: z.number().int().min(1),
+    classroomDurationMinutes: z.number().int().min(1),
+    aiGenerationsPerMonth: z.number().int().min(0),
     maxCollaborators: z.number().int(),
 
     chatSupport: z.object({
-        text: z.boolean(),
-        voice: z.boolean(),
+        text: z.literal(true),
+        voice: z.literal(true),
     }),
 
     aiFeature: z.object({
-        codeSuggestion: z.boolean(),
+
         codeExplanation: z.boolean(),
     }),
 

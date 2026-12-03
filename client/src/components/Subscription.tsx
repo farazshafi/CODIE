@@ -19,8 +19,8 @@ const Subscription = ({ plan }: { plan: SubscriptionPlan[] }) => {
                     <h2 className="text-3xl md:text-5xl font-bold text-center bg-clip-text">
                         Find Your Perfect Plan
                     </h2>
-                    <p className='mt-5'>Flexible plans for coding, collaboration, and execution limits</p>
-                    <div className="grid md:grid-cols-3 mt-10 gap-8">
+                    <p className='mt-5'>Plans for coding and teaching. Prices and limits are provisional. Monthly and daily allowances reset at UTC calendar boundaries.</p>
+                    <div className="grid md:grid-cols-3 xl:grid-cols-4 mt-10 gap-8">
                         {Array.isArray(plan) && plan.length > 0 ? (
                             plan.map((item: SubscriptionPlan, index) => (
                                 <PricingPlan

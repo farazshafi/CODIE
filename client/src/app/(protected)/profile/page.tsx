@@ -1,211 +1,93 @@
 "use client";
-import React, { useState } from "react";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
-import { GithubIcon, Code, Terminal, Globe, PenLine } from "lucide-react";
-import { ProfileLanguageStats } from "@/components/profile/ProfileLanguageStats";
-import { ProfileStats } from "@/components/profile/ProfileStats";
-import Navbar from "@/components/ui/navbar";
-import PageTransitionWrapper from "@/components/TransitionWrapper";
-import { useUserStore } from "@/stores/userStore";
-import { useMutationHook } from "@/hooks/useMutationHook";
-import EditProfileModal from "./_components/EditProfileModal";
-import { getUserApi, updateProfileVisibilityApi, updateUserApi } from "@/apis/userApi";
-import { toast } from "sonner";
-import Link from "next/link";
-import PaymentHistory from "./_components/PaymentHistory";
-import Loading from "@/components/Loading";
-import ContributorsCircle from "./_components/ContributorsCircle";
-import ConfirmationModal from "@/components/ConfirmationModal";
-import { ContributionGraph } from "../contributor/_components/ContributionGraph";
-import { useUserProjects, useContributedProjects } from "@/hooks/useProjectQueries";
-import { useUsedLanguages, useStarredSnippets, useAiUsage, useProfileVisibility, PROFILE_KEYS } from "@/hooks/useProfileQueries";
-import { useQueryClient } from "@tanstack/react-query";
-
-const Page = () => {
-    const queryClient = useQueryClient();
-    const userSubscription = useUserStore((state) => state.subscription);
-    const user = useUserStore((state) => state.user);
-    const setUser = useUserStore((state) => state.setUser);
-
-    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-    const [isModalOpen, setIsModalOpen] = useState(false);
-
-    const userId = user?.id;
-
-    const { data: userProjects = [] } = useUserProjects(userId);
-    const { data: contributedProjectsList = [] } = useContributedProjects(userId);
-    const { data: usedLanguages = [] } = useUsedLanguages(userId);
-    const { data: starredSnippets = [], isLoading: snippetsLoading } = useStarredSnippets();
-    const { data: aiusage = 0 } = useAiUsage();
-    const { data: isProfileVisible = true } = useProfileVisibility(userId);
-
-    const totalProjects = userProjects.length;
-    const totalContributedProj = contributedProjectsList.length;
-    const totalStarredSnippet = starredSnippets.length;
-
-    const { mutate: getUserData } = useMutationHook(getUserApi, {
-        onSuccess(data) {
-            setUser({ ...user, ...data.data });
-        },
-    });
-
-    const { mutate: updateUser } = useMutationHook(updateUserApi, {
-        onSuccess(data) {
-            getUserData();
-            toast.success(data.message || "User updated successfully");
-        },
-    });
-
-    const { mutate: updateVisibility } = useMutationHook(updateProfileVisibilityApi, {
-        onSuccess(data) {
-            if (!user) return;
-            toast.success(data.message || "Updated successfully");
-            queryClient.invalidateQueries({ queryKey: PROFILE_KEYS.profileVisibility(userId) });
-            setIsModalOpen(false);
-        },
-    });
-
-    const handleVisibleToggle = () => {
-        updateVisibility(!isProfileVisible);
+import { useState, useEffect } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import API from '@/lib/axiosInstance';
+import Navbar from '@/components/ui/navbar';
+import InsightsChart from '@/components/InsightsChart';
+import PaymentHistory from './_components/PaymentHistory';
+import EditProfileModal from './_components/EditProfileModal';
+import { ContributionGraph } from '../contributor/_components/ContributionGraph';
+import { useUserStore } from '@/stores/userStore';
+import { updateUserApi, getUserApi } from '@/apis/userApi';
+import Link from 'next/link';
+import { toast } from 'sonner';
+interface Data {
+    hostedGraph: {
+        _id: string;
+        value: number;
+    }[];
+    examGraph: {
+        _id: string;
+        value: number;
+    }[];
+    user: {
+        name: string;
+        email: string;
+        bio?: string;
+        avatarUrl: string;
+        github?: string;
+        portfolio?: string;
+        isPublic: boolean;
     };
-
-    if (!user) return null;
-
-    const handleSave = (updatedUser: { name: string; github: string; portfolio: string; avatar: string }) => {
-        updateUser(updatedUser);
+    plan: {
+        name: string;
+        maxProjects: number;
+        studentsPerClassroom: number;
+        classroomDurationMinutes: number;
+        classroomsPerMonth: number;
+        aiGenerationsPerMonth: number;
+        limits: {
+            codeExecutionsPerDay: number;
+        };
     };
-
-    return (
-        <>
-            <Navbar />
-            <PageTransitionWrapper>
-                <div className="min-h-screen bg-primary p-4 sm:p-8 animate-fade-in">
-                    <div className="max-w-7xl mx-auto">
-                        <div className="mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 animate-scale-in">
-                                <Avatar className="h-24 w-24 ring-2 hover-scale">
-                                    <AvatarImage src={user.avatar} alt={user.name} />
-                                    <AvatarFallback className="bg-green text-black font-bold text-xl">
-                                        {user.name.split(" ").map((n) => n[0]).join("")}
-                                    </AvatarFallback>
-                                </Avatar>
-
-                                <div>
-                                    <div className="flex items-center gap-2">
-                                        <h1 className="text-3xl font-bold text-white">{user.name}</h1>
-                                        <Badge
-                                            className="bg-green text-black ml-2 cursor-pointer"
-                                            onClick={() => setIsEditModalOpen(true)}
-                                        >
-                                            <PenLine />
-                                            Edit
-                                        </Badge>
-                                    </div>
-                                    <div className="flex items-center gap-2 text-gray-400 mt-1">
-                                        <p>{user.email}</p>
-                                    </div>
-                                    <div className="flex mt-3 gap-2">
-                                        {user?.github && (
-                                            <Link target="_blank" href={user.github}>
-                                                <Badge variant="outline" className=" cursor-pointer flex bg-black items-center gap-1 hover-scale">
-                                                    <GithubIcon className="text-white" size={14} />
-                                                    <span className="text-white">GitHub</span>
-                                                </Badge>
-                                            </Link>
-                                        )}
-                                        {user?.portfolio && (
-                                            <Link target="_blank" href={user.portfolio}>
-                                                <Badge variant="outline" className=" cursor-pointer flex bg-black items-center gap-1 hover-scale">
-                                                    <Globe className="text-white" size={14} />
-                                                    <span className="text-white">Portfolio</span>
-                                                </Badge>
-                                            </Link>
-                                        )}
-                                        <div onClick={() => setIsModalOpen(true)}>
-                                            <Badge className={`cursor-pointer ${isProfileVisible ? "bg-green-500" : "bg-red-500"} flex items-center gap-1 hover-scale`}>
-                                                <Globe className="text-white" size={14} />
-                                                <span className="text-white">{isProfileVisible ? "Public" : "Private"}</span>
-                                            </Badge>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="bg-tertiary p-3 rounded-md">
-                                <p className="text-3xl font-semibold text-white">{userSubscription?.name}</p>
-                                <div className="flex justify-between gap-x-5 mt-3 text-white">
-                                    {userSubscription?.startDate && (
-                                        <p>
-                                            Started at: <span className="font-semibold bg-green-500 p-1 rounded">{userSubscription.startDate.toString().slice(0, 10)}</span>
-                                        </p>
-                                    )}
-                                    {userSubscription?.endDate && (
-                                        <p>
-                                            Expiry: <span className="font-semibold bg-red-500 p-1 rounded">{userSubscription.endDate.toString().slice(0, 10)}</span>
-                                        </p>
-                                    )}
-                                </div>
-
-                                {userSubscription?.nextPlanId && (
-                                    <div className="flex justify-between gap-x-5 rounded border-2 p-2 text-black bg-white opacity-30 mt-4">
-                                        <p>Next plan scheduled at: </p>
-                                        <p>{userSubscription.endDate.toString().slice(0, 10)}</p>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-                            <ProfileStats
-                                icon={<Terminal className="mygreen" />}
-                                title="Projects"
-                                totalProjects={totalProjects}
-                                totalContributedProjects={totalContributedProj}
-                                totalAiUsage={aiusage}
-                            />
-                            {snippetsLoading ? <Loading text="Fetching..." /> :
-                                <ProfileStats icon={<Code className="mygreen" />} title="Starred Snippets" value={totalStarredSnippet} />
-                            }
-                            {usedLanguages.length > 0 && <ProfileLanguageStats languages={usedLanguages} />}
-                        </div>
-
-                        <ContributionGraph id={user.id} />
-
-                        <div className="py-10">
-                            <h1 className="text-2xl font-bold text-white mb-4">Top Contributors</h1>
-                            <ContributorsCircle />
-                        </div>
-
-                        <PaymentHistory />
-                    </div>
-                </div>
-            </PageTransitionWrapper>
-
-            <EditProfileModal
-                isOpen={isEditModalOpen}
-                onClose={() => setIsEditModalOpen(false)}
-                onSave={handleSave}
-                user={user}
-            />
-
-            <ConfirmationModal
-                isOpen={isModalOpen}
-                onClose={() => setIsModalOpen(false)}
-                onConfirm={handleVisibleToggle}
-                content={
-                    isProfileVisible ? (
-                        <p>
-                            Are you sure you want to make your profile private? This will hide your profile from other users.
-                        </p>
-                    ) : (
-                        <p>Are you sure you want to continue with this action?</p>
-                    )
-                }
-            />
-        </>
-    );
-};
-
-export default Page;
-
+    subscription: {
+        endDate?: string;
+        nextPlan?: string;
+    };
+    usage: {
+        metric: string;
+        count: number;
+    }[];
+    stats: Record<string, number>;
+    graph: {
+        _id: string;
+        value: number;
+    }[];
+}
+const tabs = ['Overview', 'Activity', 'Subscription', 'Billing', 'Settings'];
+export default function Profile() {
+    const [tab, setTab] = useState('Overview'), [editing, setEditing] = useState(false);
+    const user = useUserStore(s => s.user), setUser = useUserStore(s => s.setUser);
+    const cache = useQueryClient();
+    const { data, isLoading, error } = useQuery({ queryKey: ['profile-insights', user?.id], queryFn: async () => (await API.get('/insights/profile')).data.data as Data, enabled: !!user });
+    const [form, setForm] = useState({ name: '', bio: '', github: '', portfolio: '', isPublic: true });
+    useEffect(() => { if (data)
+        setForm({ name: data.user.name, bio: data.user.bio || '', github: data.user.github || '', portfolio: data.user.portfolio || '', isPublic: data.user.isPublic }); }, [data]);
+    const save = useMutation({ mutationFn: () => API.patch('/insights/profile', form), onSuccess: async () => { const response = await getUserApi(); if (user)
+            setUser({ ...user, ...response.data }); await cache.invalidateQueries({ queryKey: ['profile-insights'] }); toast.success('Profile saved'); }, onError: () => toast.error('Could not save profile. Check your links and try again.') });
+    return <div className="min-h-screen bg-[#17191d] text-white"><Navbar /><main className="mx-auto max-w-6xl px-5 py-8"><header className="mb-8 flex items-center gap-5"><img src={data?.user.avatarUrl || user?.avatar} alt="Profile" className="h-20 w-20 rounded-full object-cover"/><div><p className="text-sm text-green-400">Your account</p><h1 className="text-3xl font-semibold">{data?.user.name || user?.name}</h1><p className="text-gray-400">{user?.email}</p></div></header><nav aria-label="Profile sections" className="mb-8 flex gap-2 overflow-x-auto border-b border-white/10 pb-3">{tabs.map(t => <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => setTab(t)} className={"rounded-lg px-4 py-2 whitespace-nowrap " + (tab === t ? "bg-green-400 text-black" : "bg-white/5 text-gray-300")}>{t}</button>)}</nav>{isLoading ? <p>Loading profile…</p> : error || !data ? <p role="alert">Unable to load your profile. Refresh to retry.</p> : <>
+        {tab === 'Overview' && <><section className="mb-6 rounded-xl border border-white/10 p-6"><h2 className="text-xl font-semibold">About</h2><p className="my-4 whitespace-pre-wrap text-gray-300">{data.user.bio || 'Add a bio in Settings to introduce yourself.'}</p><div className="flex flex-wrap gap-4">{['github', 'portfolio'].map(k => { const url = data.user[k as 'github' | 'portfolio']; return url && /^https?:/.test(url) ? <a key={k} href={url} target="_blank" rel="noreferrer" className="text-green-400 underline">{k === 'github' ? 'GitHub' : 'Portfolio'}</a> : null; })}<button onClick={() => setTab('Settings')} className="text-green-400">Edit account</button></div></section><Stats stats={data.stats}/><InsightsChart title="Projects created by month" data={data.graph}/></>}
+        {tab === 'Activity' && <><Stats stats={data.stats}/><div className="grid gap-5 lg:grid-cols-2"><InsightsChart title="Project activity" data={data.graph}/><InsightsChart title="Classrooms hosted" data={data.hostedGraph}/><InsightsChart title="Exams completed" data={data.examGraph}/></div>{user && <ContributionGraph id={user.id}/>}<Link href="/classrooms" className="mt-6 inline-block text-green-400">View classrooms and exam reports →</Link></>}
+        {tab === 'Subscription' && <><section className="mb-6 rounded-xl border border-white/10 p-6"><h2 className="text-2xl font-semibold">{data.plan.name}</h2><p className="mt-2 text-gray-300">{data.subscription.endDate ? 'Current period ends: ' + new Date(data.subscription.endDate).toLocaleDateString() : 'Free plan · No expiry'}</p>{data.subscription.nextPlan && <p className="mt-2 text-amber-300">A plan change is scheduled for the end of this period.</p>}<p className="my-3 text-gray-400">Renewals use manual checkout.</p><Link href="/plan" className="inline-block rounded-lg bg-green-400 px-4 py-2 text-black">Upgrade or renew</Link></section><div className="mb-6 grid gap-4 sm:grid-cols-2">{[{ metric: 'projects', label: 'Projects', max: data.plan.maxProjects, count: data.stats.projects }, { metric: 'classrooms', label: 'Classrooms this month', max: data.plan.classroomsPerMonth }, { metric: 'aiGenerations', label: 'AI question requests this month', max: data.plan.aiGenerationsPerMonth }, { metric: 'personalExecutions', label: 'Personal executions today', max: data.plan.limits.codeExecutionsPerDay }].map(q => { const used = q.count ?? data.usage.find(r => r.metric === q.metric)?.count ?? 0; return <section key={q.metric} className="rounded-xl border border-white/10 p-5"><h3>{q.label}</h3><p className="my-3 text-xl">{used} / {q.max}</p><progress aria-label={q.label} max={q.max} value={used} className="h-2 w-full accent-green-400"/></section>; })}</div><p className="text-gray-400">Up to {data.plan.studentsPerClassroom} students per classroom · {data.plan.classroomDurationMinutes} minutes per session. Quotas reset at UTC day/month boundaries.</p></>}
+        {tab === 'Billing' && <PaymentHistory />}
+        {tab === 'Settings' && <form onSubmit={e => { e.preventDefault(); save.mutate(); }} className="max-w-2xl space-y-5 rounded-xl border border-white/10 p-6"><h2 className="text-xl font-semibold">Account settings</h2><button type="button" onClick={() => setEditing(true)} className="text-green-400">Change avatar</button>{(['name', 'bio', 'github', 'portfolio'] as const).map(k => <label key={k} className="block capitalize">{k}{k === 'bio' ? <textarea maxLength={1000} value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })} className="mt-2 min-h-28 w-full rounded-lg bg-white/5 p-3"/> : <input required={k === 'name'} maxLength={k === 'name' ? 100 : 2000} value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })} className="mt-2 w-full rounded-lg bg-white/5 p-3"/>}</label>)}<label className="flex gap-3"><input type="checkbox" checked={form.isPublic} onChange={e => setForm({ ...form, isPublic: e.target.checked })}/>Public profile</label><button type="button" onClick={async () => { try {
+            await API.post("/reset-link", { email: user?.email });
+            toast.success("Password reset email requested");
+        }
+        catch {
+            toast.error("Could not request password reset");
+        } }} className="block text-green-400">Email password reset link</button><button disabled={save.isPending} className="rounded-lg bg-green-400 px-5 py-2 text-black">{save.isPending ? 'Saving…' : 'Save changes'}</button></form>}
+        </>}{user && <EditProfileModal isOpen={editing} onClose={() => setEditing(false)} user={user} onSave={async (values) => { try {
+        await updateUserApi(values);
+        const response = await getUserApi();
+        setUser({ ...user, ...response.data });
+        await cache.invalidateQueries({ queryKey: ['profile-insights'] });
+        toast.success('Profile updated');
+    }
+    catch {
+        toast.error('Could not update profile');
+    } }}/>}</main></div>;
+}
+function Stats({ stats }: {
+    stats: Record<string, number>;
+}) { const labels: Record<string, string> = { projects: 'Projects', hosted: 'Classrooms hosted', attended: 'Classrooms attended', exams: 'Exams completed' }; return <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">{Object.entries(stats).map(([k, v]) => <section key={k} className="rounded-xl border border-white/10 bg-[#20242a] p-5"><p className="text-sm text-gray-400">{labels[k]}</p><p className="mt-2 text-3xl font-semibold">{v}</p></section>)}</div>; }

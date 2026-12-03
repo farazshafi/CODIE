@@ -3,11 +3,15 @@ import { ClassroomRepository } from "../repositories/ClassroomRepository";
 import { HttpError } from "../utils/HttpError";
 import { withClassroomLock } from "./classroomLock";
 import { LiveKitMediaService, MediaGrants } from "./LiveKitMediaService";
+import { classroomMediaPermissions, ClassroomMediaPermissions } from "./classroomMediaPermissions";
 
 export const classroomMediaRoom = (id: string) => "classroom-" + id.toLowerCase();
-export function classroomMediaGrants(publish: boolean): MediaGrants {
-  return { canPublish: publish, canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: false,
-    canPublishSources: publish ? ["camera", "microphone", "screen_share", "screen_share_audio"] : [] };
+export function classroomMediaGrants(permissions: ClassroomMediaPermissions): MediaGrants {
+  const sources: MediaGrants["canPublishSources"] = [];
+  if (permissions.camera) sources.push("camera");
+  if (permissions.microphone) sources.push("microphone");
+  if (permissions.screenShare) sources.push("screen_share", "screen_share_audio");
+  return { canPublish: sources.length > 0, canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: false, canPublishSources: sources };
 }
 
 export class ClassroomMediaService {
@@ -56,9 +60,8 @@ export class ClassroomMediaService {
       await this.lock(id, async () => {
         try {
           const current = await this.activeGrants(id, userId);
-          if (Boolean(participant.permission?.canPublish) !== current.canPublish) {
-            await this.livekit.setPermissions(room, userId, current);
-          }
+          // Reapply source permissions: an older token may still permit a blocked device.
+          await this.livekit.setPermissions(room, userId, current);
         } catch (error) {
           if (!(error instanceof HttpError) || ![403, 410].includes(error.statusCode)) throw error;
           if (error.statusCode === 410) await this.livekit.close(room);
@@ -77,7 +80,11 @@ export class ClassroomMediaService {
       await this.remove(id, userId);
       return;
     }
-    await this.livekit.setPermissions(classroomMediaRoom(id), userId.toLowerCase(), classroomMediaGrants(true));
+    await this.setPermissions(id, userId, classroomMediaPermissions());
+  }
+
+  async setPermissions(id: string, userId: string, permissions: ClassroomMediaPermissions) {
+    await this.livekit.setPermissions(classroomMediaRoom(id), userId.toLowerCase(), classroomMediaGrants(permissions));
   }
 
   async remove(id: string, userId: string) { await this.livekit.remove(classroomMediaRoom(id), userId.toLowerCase(), true); }
@@ -96,17 +103,17 @@ export class ClassroomMediaService {
     this.validateIds(id, userId);
     const classroom = await this.classrooms.findById(id);
     if (!classroom) throw new HttpError(403, "Classroom media access denied");
-    const closedReason = classroom.status !== "active" ? "This classroom has ended" :
+    const closedReason = (classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now())) ? "This classroom has ended" :
       isClassroomInExam(classroom) ? "Classroom media is closed for the exam" : undefined;
-    if (classroom.ownerId.toString() === userId) return { closedReason, publish: true };
+    if (classroom.ownerId.toString() === userId) return { closedReason, permissions: classroomMediaPermissions() };
     const participant = await this.classrooms.findParticipant(id, userId);
     if (participant?.status !== "accepted") throw new HttpError(403, "Classroom media access denied");
-    return { closedReason, publish: Boolean(participant.canPublishMedia) };
+    return { closedReason, permissions: classroomMediaPermissions(participant) };
   }
 
   private async activeGrants(id: string, userId: string) {
     const membership = await this.membership(id, userId);
     if (membership.closedReason) throw new HttpError(410, membership.closedReason);
-    return classroomMediaGrants(membership.publish);
+    return classroomMediaGrants(membership.permissions);
   }
 }

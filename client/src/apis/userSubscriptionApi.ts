@@ -13,7 +13,7 @@ export const getUserSubscriptionApi = async (userId: string) => {
 
 }
 
-export const subscribeToPlanApi = async (data: { currency: string, amount: number }) => {
+export const subscribeToPlanApi = async (data: { planId: string }) => {
     try {
         const response = await API.post(`${BASE_URL}subscribe`, data)
         return response.data

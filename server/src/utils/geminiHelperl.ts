@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ExamGeneration, examQuestionSchema, hasRequiredExamTests, validateFunctionQuestion } from "../validation/classroomExamValidation";
 import { FunctionSignature, functionLanguages, starterCode, valueTypes } from "../services/examFunction";
 import { logger } from "./logger";
+import { withGroqFallback } from "./aiProvider";
 
 const model = "gemini-3.8-flash";
 const examFallbackModel = "gemini-3.1-flash-lite";
@@ -15,7 +16,7 @@ function getGeminiClient() {
   return ai ??= new GoogleGenAI({ apiKey });
 }
 
-export const generateCodeExplanation = async (code: string) => {
+const generateGeminiCodeExplanation = async (code: string) => {
   try {
     const response = await getGeminiClient().interactions.create({
       model,
@@ -37,13 +38,12 @@ function examResponseSchema(language: ExamGeneration["language"], count: number)
     instructions: { type: "string" },
     language: { type: "string", enum: [language] },
     starterCode: { type: "string" },
-    constraints: {type:"string"},
     evaluationVersion:{type:"string",enum:["function-v1"]},
     functionSignature:{type:"object",required:["name","parameters","returnType"],properties:{name:{type:"string"},parameters:{type:"array",items:{type:"object",required:["name","type"],properties:{name:{type:"string"},type:{type:"string",enum:valueTypes}}}},returnType:{type:"string",enum:valueTypes}}},
     examples: { type: "array", items: { ...testCase, properties: { ...testCaseProperties, explanation: { type: "string" } } } },
     publicTests: { type: "array", items: testCase },
     hiddenTests: { type: "array", items: testCase },
-    evaluation: { type: "string", enum: examQuestionSchema.shape.evaluation.options },
+    evaluation: { type: "string", enum: ["manual", "test-cases", "combined"] },
   };
   return {
     type: "object", required: ["questions"],
@@ -87,7 +87,7 @@ function examProviderError(error: unknown, timedOut: boolean) {
   return new HttpError(502, "The backend could not read Gemini's response. Check the server logs.");
 }
 
-export const generateExamQuestions = async ({ prompt, language, count }: ExamGeneration): Promise<z.infer<typeof examQuestionSchema>[]> => {
+const generateGeminiExamQuestions = async ({ prompt, language, count }: ExamGeneration): Promise<z.infer<typeof examQuestionSchema>[]> => {
   if(!functionLanguages.includes(language as typeof functionLanguages[number]))throw new HttpError(400,"AI function questions support JavaScript and Python. Other languages remain available for manual questions.");
   const client = getGeminiClient();
   const signal = AbortSignal.timeout(45_000);
@@ -111,10 +111,30 @@ Teacher's topic and difficulty guidance: ${JSON.stringify(prompt)}`,
   }).catch((error: unknown) => { throw examProviderError(error, signal.aborted); });
 
   try {
-    const questionSchema = examQuestionSchema.extend({ language: z.literal(language) }).refine(hasRequiredExamTests).superRefine((question,ctx)=>validateFunctionQuestion(question,0,ctx));
+    const questionSchema = examQuestionSchema.refine(question => question.language === language).refine(hasRequiredExamTests).superRefine((question,ctx)=>validateFunctionQuestion(question,0,ctx));
     return z.object({ questions: z.array(questionSchema).length(count) }).parse(JSON.parse(response.text || "null")).questions.map(question=>({...question,starterCode:question.functionSignature?starterCode(language,question.functionSignature as FunctionSignature):question.starterCode}));
   } catch {
     logger.warn({ finishReason: response.candidates?.[0]?.finishReason, blockReason: response.promptFeedback?.blockReason }, "Gemini returned invalid exam questions");
     throw new HttpError(502, "Gemini returned an incomplete or invalid draft. Try fewer questions or revise the prompt.");
   }
+};
+
+export const generateCodeExplanation = async (code: string) => withGroqFallback(
+  `Explain this code in simple English:\n\n${code}`,
+  text => text,
+  () => generateGeminiCodeExplanation(code),
+);
+
+export const generateExamQuestions = async (input: ExamGeneration): Promise<z.infer<typeof examQuestionSchema>[]> => {
+  const { prompt, language, count } = input;
+  if (!functionLanguages.includes(language as typeof functionLanguages[number])) throw new HttpError(400, "AI function questions support JavaScript and Python. Other languages remain available for manual questions.");
+  const questionSchema = examQuestionSchema.refine(question => question.language === language).refine(hasRequiredExamTests).superRefine((question, ctx) => validateFunctionQuestion(question, 0, ctx));
+  return withGroqFallback(
+    `Draft ${count} coding exam questions in ${language} for teacher review. Return only a JSON object matching this JSON schema: ${JSON.stringify(examResponseSchema(language, count))}.
+Use function-based questions ONLY with evaluationVersion function-v1 and evaluation test-cases. Define functionSignature (name, parameters with JSON value types, returnType). Students implement only that function, without stdin or printing. Every example/publicTest/hiddenTest must have arguments (a JSON array matching parameter count/types) and expectedOutput (the typed JSON return value, not JSON encoded as a string). Include at least one public test and accurate expected returns. Starter code must not contain solutions.
+Teacher guidance: ${JSON.stringify(prompt)}`,
+    text => z.object({ questions: z.array(questionSchema).length(count) }).parse(JSON.parse(text)).questions.map(question => ({ ...question, starterCode: question.functionSignature ? starterCode(language, question.functionSignature as FunctionSignature) : question.starterCode })),
+    () => generateGeminiExamQuestions(input),
+    true,
+  );
 };

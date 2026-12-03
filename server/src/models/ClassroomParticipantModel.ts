@@ -1,5 +1,6 @@
 import mongoose, { Document, Model, Schema } from "mongoose";
 import { ClassroomParticipantStatus, ClassroomRole } from "./ClassroomModel";
+import type { ClassroomMediaPermissions } from "../services/classroomMediaPermissions";
 
 export interface IClassroomParticipant extends Document {
   classroomId: mongoose.Types.ObjectId;
@@ -7,6 +8,7 @@ export interface IClassroomParticipant extends Document {
   role: ClassroomRole;
   workspacePermission: "editor" | "viewer";
   canPublishMedia: boolean;
+  mediaPermissions?: ClassroomMediaPermissions;
   status: ClassroomParticipantStatus;
   joinedAt?: Date;
   lastSeenAt?: Date;
@@ -19,7 +21,11 @@ const participantSchema = new Schema<IClassroomParticipant>({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
   role: { type: String, enum: ["teacher", "student"], required: true },
   workspacePermission: { type: String, enum: ["editor", "viewer"], required: true, default: "viewer" },
-  canPublishMedia: { type: Boolean, required: true, default: false },
+  canPublishMedia: { type: Boolean, required: true, default: true },
+  mediaPermissions: {
+    type: new Schema({ microphone: { type: Boolean, default: true }, camera: { type: Boolean, default: true }, screenShare: { type: Boolean, default: true } }, { _id: false }),
+    default: () => ({}),
+  },
   status: { type: String, enum: ["pending", "accepted", "rejected", "removed"], required: true },
   joinedAt: { type: Date },
   lastSeenAt: { type: Date },

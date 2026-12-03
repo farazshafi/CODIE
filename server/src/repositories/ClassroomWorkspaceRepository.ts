@@ -1,6 +1,7 @@
 import ClassroomWorkspaceModel, { IClassroomExecutionResult, IClassroomWorkspace } from "../models/ClassroomWorkspaceModel";
 import ClassroomParticipantModel from "../models/ClassroomParticipantModel";
 import ClassroomModel from "../models/ClassroomModel";
+import type { ClassroomMediaPermissions } from "../services/classroomMediaPermissions";
 
 export class ClassroomWorkspaceRepository {
   private practiceType(ownerId: string) { return `practice:${ownerId}`; }
@@ -37,8 +38,8 @@ export class ClassroomWorkspaceRepository {
   async resetPermissions(classroomId: string) {
     return ClassroomParticipantModel.updateMany({ classroomId, role: "student", status: "accepted" }, { $set: { workspacePermission: "viewer" } });
   }
-  async setMediaPermission(classroomId: string, userId: string, canPublishMedia: boolean) {
-    return ClassroomParticipantModel.findOneAndUpdate({ classroomId, userId, role: "student", status: "accepted" }, { $set: { canPublishMedia } }, { new: true }).populate("userId", "name avatarUrl");
+  async setMediaPermission(classroomId: string, userId: string, mediaPermissions: ClassroomMediaPermissions) {
+    return ClassroomParticipantModel.findOneAndUpdate({ classroomId, userId, role: "student", status: "accepted" }, { $set: { mediaPermissions, canPublishMedia: Object.values(mediaPermissions).some(Boolean) } }, { new: true }).populate("userId", "name avatarUrl");
   }
   async getParticipant(classroomId: string, userId: string) {
     return ClassroomParticipantModel.findOne({ classroomId, userId, status: "accepted" });

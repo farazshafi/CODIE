@@ -4,27 +4,35 @@ import { DraftQuestion, ExamCase, FunctionSignature, JsonValue, examValue, funct
 import { Button } from "@/components/ui/button";
 const field="w-full rounded-md border border-white/15 bg-[#191b1e] px-3 py-2 text-sm";
 
-function JsonField({label,value,array,onChange}:{label:string;value:JsonValue;array?:boolean;onChange:(value:JsonValue)=>void}) {
-  const [raw,setRaw]=useState(()=>examValue(value));
+type ValueType = FunctionSignature['returnType'];
+const defaultValue = (type: ValueType): JsonValue => ({ number: 0, string: '', boolean: false, array: [], object: {}, null: null, json: null })[type];
+const hints: Record<ValueType, string> = { number: 'Enter a number, e.g. 5.', string: 'Enter text without surrounding quotes.', boolean: 'Enter true or false.', array: 'Enter an array directly, e.g. [1, 2, 3].', object: 'Enter an object, e.g. {"name":"Sam"}.', null: 'Enter null.', json: 'Enter a value: 5, "hello", [1, 2], or {"key":1}.' };
+function JsonField({label,value,type='json',onChange}:{label:string;value:JsonValue;type?:ValueType;onChange:(value:JsonValue)=>void}) {
+  const display = (v: JsonValue) => type === 'string' && typeof v === 'string' ? v : examValue(v);
+  const [raw,setRaw]=useState(()=>display(value));
   const input=useRef<HTMLTextAreaElement>(null);
+  const [error,setError]=useState('');
   useEffect(()=>{
-    try { if(JSON.stringify(JSON.parse(raw))===JSON.stringify(value))return; } catch { /* external case replacement resets invalid text */ }
-    setRaw(examValue(value));
-    input.current?.setCustomValidity('');
-    // Keep the user's JSON formatting while editing; synchronize replaced/removed cases.
+    try { if(JSON.stringify(type === 'string' ? raw : JSON.parse(raw))===JSON.stringify(value)) return; } catch { /* replaced case */ }
+    setRaw(display(value)); input.current?.setCustomValidity(''); setError('');
+    // Preserve the user's formatting while editing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[value]);
-  return <label className="grid min-w-0 gap-1.5 text-sm">{label}<textarea ref={input} aria-label={label} spellCheck={false} rows={3} maxLength={16000} className={field+" font-mono"} value={raw} onChange={event=>{
+  },[value,type]);
+  return <label className="grid min-w-0 gap-1.5 text-sm">{label}<textarea ref={input} aria-label={label} aria-invalid={Boolean(error)} spellCheck={false} rows={3} maxLength={16000} className={field+" font-mono"} value={raw} onChange={event=>{
     const text=event.target.value;setRaw(text);
-    try {const parsed=JSON.parse(text);if(array&&!Array.isArray(parsed))throw Error("Arguments must be a JSON array, for example [2, 5]");event.target.setCustomValidity("");onChange(parsed);}
-    catch(error){event.target.setCustomValidity(error instanceof Error?error.message:"Enter valid JSON");}
-  }}/><span className="text-xs text-slate-500">{array?'One value per parameter, in order. Example: [2, 5]':'Use JSON: 7, "hello", true, [1, 2], or {"name":"value"}.'}</span></label>;
+    try {
+      const parsed = type === 'string' ? text : JSON.parse(text);
+      const matches = type === 'json' || (type === 'null' ? parsed === null : type === 'array' ? Array.isArray(parsed) : type === 'object' ? parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) : typeof parsed === type);
+      if (!matches) throw Error('Expected '+type+'. '+hints[type]);
+      event.target.setCustomValidity('');setError('');onChange(parsed);
+    } catch {const message='Invalid value. '+hints[type];event.target.setCustomValidity(message);setError(message);}
+  }}/><span className={"text-xs "+(error?'text-rose-300':'text-slate-400')}>{error||hints[type]}</span></label>;
 }
-export function CaseEditor({title,cases,examples=false,onChange}:{title:string;cases:ExamCase[];examples?:boolean;onChange:(cases:ExamCase[])=>void}) {
+export function CaseEditor({title,cases,signature,examples=false,onChange}:{title:string;cases:ExamCase[];signature?:FunctionSignature;examples?:boolean;onChange:(cases:ExamCase[])=>void}) {
   const update=(index:number,values:Partial<ExamCase>)=>onChange(cases.map((item,i)=>i===index?{...item,...values}:item));
-  return <div className="space-y-3 border-t border-white/10 pt-4"><div className="flex items-center justify-between"><h4 className="text-sm font-medium">{title}</h4><Button type="button" size="sm" variant="outline" disabled={cases.length>=(examples?10:20)} onClick={()=>onChange([...cases,{arguments:[],expectedOutput:null}])}>{examples?'Add example':'Add test'}</Button></div>
+  return <div className="space-y-3 border-t border-white/10 pt-4"><div className="flex items-center justify-between"><h4 className="text-sm font-medium">{title}</h4><Button type="button" size="sm" variant="outline" disabled={cases.length>=(examples?10:20)} onClick={()=>onChange([...cases,{arguments:signature?.parameters.map(p=>defaultValue(p.type))||[],expectedOutput:defaultValue(signature?.returnType||'json')}])}>{examples?'Add example':'Add test'}</Button></div>
     {cases.map((test,index)=><fieldset key={index} className="space-y-3 rounded-lg border border-white/10 p-3"><legend className="px-1 text-xs text-slate-400">{examples?'Example':'Test'} {index+1}</legend>
-      {test.arguments===undefined?<p className="text-sm text-amber-200">Legacy case preserved: {test.input}. Remove it and add function arguments before publishing automatic evaluation.</p>:<div className="grid gap-3 sm:grid-cols-2"><JsonField label="Function arguments (JSON array)" value={test.arguments} array onChange={value=>update(index,{arguments:value as JsonValue[]})}/><JsonField label="Expected return value (JSON)" value={test.expectedOutput} onChange={value=>update(index,{expectedOutput:value})}/></div>}
+      {test.arguments===undefined?<p className="text-sm text-amber-200">Legacy case: {test.input}. Replace it with a function test before publishing automatic evaluation.</p>:<div className="grid gap-3 sm:grid-cols-2"><div className="space-y-3">{signature ? signature.parameters.length ? signature.parameters.map((parameter,i)=><JsonField key={i} label={parameter.name+' ('+parameter.type+')'} type={parameter.type} value={test.arguments?.[i]??defaultValue(parameter.type)} onChange={value=>{const args=signature.parameters.map((p,n)=>test.arguments?.[n]??defaultValue(p.type));args[i]=value;update(index,{arguments:args});}}/>):<p className="text-xs text-slate-400">This function takes no inputs.</p>:<JsonField label="Inputs" type="array" value={test.arguments} onChange={value=>update(index,{arguments:value as JsonValue[]})}/>}</div><JsonField label="Expected result" type={signature?.returnType} value={test.expectedOutput} onChange={value=>update(index,{expectedOutput:value})}/></div>}
       {examples&&<label className="grid gap-1.5 text-sm">Explanation<input className={field} maxLength={2000} value={test.explanation||""} onChange={event=>update(index,{explanation:event.target.value})}/></label>}
       <Button type="button" size="sm" variant="ghost" className="text-rose-300" onClick={()=>onChange(cases.filter((_,i)=>i!==index))}>Remove {examples?'example':'test'}</Button>
     </fieldset>)}

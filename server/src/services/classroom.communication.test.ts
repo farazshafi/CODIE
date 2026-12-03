@@ -20,6 +20,7 @@ import { ClassroomExamService } from "./ClassroomExamService";
 import { ClassroomModel, IClassroom, isClassroomInExam } from "../models/ClassroomModel";
 import { ExamDraft, examStartSchema } from "../validation/classroomExamValidation";
 import { generateExamQuestions } from "../utils/geminiHelperl";
+import { classroomMediaPermissions, ClassroomMediaPermissions } from "./classroomMediaPermissions";
 
 const classId = "507f1f77bcf86cd799439011";
 const teacherId = "507f1f77bcf86cd799439012";
@@ -28,9 +29,13 @@ const noLock = async <T>(_id: string, operation: () => Promise<T>) => operation(
 after(() => { redis.disconnect(); });
 
 test("Gemini requests structured exam drafts and reports provider errors separately from invalid output", async (context) => {
+  const priorGroqKey = process.env.GROQ_API_KEY;
+  delete process.env.GROQ_API_KEY;
   const priorKey = process.env.GEMINI_API_KEY;
   process.env.GEMINI_API_KEY = "mock-gemini-key";
   context.after(() => {
+    if (priorGroqKey === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = priorGroqKey;
     if (priorKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = priorKey;
   });
@@ -368,6 +373,7 @@ function mediaFixture({ roomMissingOnFirstRemoval = false } = {}) {
   let status = "active";
   let participantStatus = "accepted";
   let canPublishMedia = false;
+  let mediaPermissions: ClassroomMediaPermissions | undefined = { microphone: false, camera: false, screenShare: false };
   let mediaParticipants = [
     { state: "ACTIVE", sid: "PA_teacher", identity: teacherId, name: "Teacher" },
     { state: "JOINING", sid: "PA_student", identity: studentId, name: "Student" },
@@ -388,7 +394,7 @@ function mediaFixture({ roomMissingOnFirstRemoval = false } = {}) {
   const repo = {
     isValidObjectId: (id: string) => /^[0-9a-f]{24}$/.test(id),
     findById: async (id: string) => id === classId ? { ownerId: teacherId, status } : null,
-    findParticipant: async (_id: string, userId: string) => userId === studentId ? { status: participantStatus, canPublishMedia } : null,
+    findParticipant: async (_id: string, userId: string) => userId === studentId ? { status: participantStatus, canPublishMedia, mediaPermissions } : null,
   };
   const media = new ClassroomMediaService(repo as never, api, async (_id, task) => task());
   return {
@@ -396,7 +402,8 @@ function mediaFixture({ roomMissingOnFirstRemoval = false } = {}) {
     setMediaParticipants: (participants: typeof mediaParticipants) => { mediaParticipants = participants; },
     end: () => { status = "ended"; },
     remove: () => { participantStatus = "removed"; },
-    publish: (allowed: boolean) => { canPublishMedia = allowed; },
+    publish: (allowed: boolean) => { canPublishMedia = allowed; mediaPermissions = {microphone: allowed, camera: allowed, screenShare: allowed}; },
+    permissions: (value?: ClassroomMediaPermissions) => { mediaPermissions = value; },
   };
 }
 
@@ -667,4 +674,65 @@ test("exam monitoring sockets authorize selection, stream unsaved code only to t
   teacher.emit("exam:monitor:leave");
   await new Promise(resolve=>setTimeout(resolve,20));
   assert.equal(io.sockets.adapter.rooms.has("exam:monitor:"+classId+":"+studentId),false);
+});
+
+
+test("student media defaults to all devices, including memberships from before individual controls", async () => {
+  const fixture = mediaFixture();
+  fixture.permissions(undefined);
+  const session = await fixture.media.join(classId, studentId, 'Student');
+  assert.deepEqual(readMediaToken(session.token).video.canPublishSources, ['camera', 'microphone', 'screen_share', 'screen_share_audio']);
+  assert.deepEqual(classroomMediaPermissions(), {microphone:true,camera:true,screenShare:true});
+});
+
+test("each device block survives reconnect and leaves other sources and subscriptions available", async () => {
+  const fixture = mediaFixture();
+  for (const [source, expected] of [
+    ['microphone', ['camera','screen_share','screen_share_audio']],
+    ['camera', ['microphone','screen_share','screen_share_audio']],
+    ['screenShare', ['camera','microphone']],
+  ] as const) {
+    const permissions = {...classroomMediaPermissions(), [source]:false};
+    fixture.permissions(permissions);
+    await fixture.media.setPermissions(classId, studentId, permissions);
+    assert.equal(fixture.calls.at(-1)?.method, 'UpdateParticipant');
+    const claims = readMediaToken((await fixture.media.join(classId, studentId, 'Student')).token);
+    assert.equal(claims.video.canPublish, true);
+    assert.equal(claims.video.canSubscribe, true);
+    assert.deepEqual(claims.video.canPublishSources, expected);
+    // A cached full-publisher token is reconciled even though canPublish is still true.
+    const body = Buffer.from(JSON.stringify({event:'participant_joined',room:{name:classroomMediaRoom(classId)},participant:{identity:studentId,permission:{canPublish:true}}}));
+    const token = jwt.sign({sha256:createHash('sha256').update(body).digest('base64')},livekitSecret,{issuer:livekitKey,expiresIn:60});
+    await fixture.media.handleWebhook(token,body);
+    assert.equal(fixture.calls.at(-2)?.method,'UpdateParticipant');
+    assert.deepEqual((fixture.calls.at(-2)?.payload.permission as any).canPublishSources, expected.map(source => ({camera:1,microphone:2,screen_share:3,screen_share_audio:4})[source]));
+  }
+  fixture.permissions({microphone:false,camera:false,screenShare:false});
+  const claims=readMediaToken((await fixture.media.join(classId,studentId,'Student')).token);
+  assert.equal(claims.video.canPublish,false);assert.equal(claims.video.canSubscribe,true);
+});
+
+test("teacher moderation persists and broadcasts only the selected control, and rejects students or exam changes", async () => {
+  let permissions=classroomMediaPermissions();
+  let phase: 'preparing' | 'started' | undefined;
+  const events: any[]=[];const updates: ClassroomMediaPermissions[]=[];
+  const service=new ClassroomWorkspaceService({findById:async()=>({ownerId:teacherId,status:'active',examPhase:phase})} as never, {
+    getParticipant:async()=>({role:'student',mediaPermissions:permissions}),
+    setMediaPermission:async(_id:string,_user:string,value:ClassroomMediaPermissions)=>{permissions=value;return {mediaPermissions:value};},
+  } as never,{} as never,{
+    publishClassroomEvent:(_id:string,_event:string,payload:unknown)=>events.push(payload),
+    publishUserEvent:()=>undefined,
+  } as never,{setPermissions:async(_id:string,_user:string,value:ClassroomMediaPermissions)=>updates.push(value)} as never,noLock);
+  await assert.rejects(()=>service.setMediaPermission(classId,studentId,studentId,'camera',false),/Only the teacher/);
+  assert.equal(updates.length,0);
+  await service.setMediaPermission(classId,teacherId,studentId,'microphone',false);
+  assert.deepEqual(permissions,{microphone:false,camera:true,screenShare:true});
+  assert.deepEqual(events.at(-1).mediaPermissions,permissions);
+  await service.setMediaPermission(classId,teacherId,studentId,'camera',false);
+  assert.deepEqual(permissions,{microphone:false,camera:false,screenShare:true});
+  await service.setMediaPermission(classId,teacherId,studentId,'microphone',true);
+  assert.deepEqual(permissions,{microphone:true,camera:false,screenShare:true});
+  phase='started';
+  await assert.rejects(()=>service.setMediaPermission(classId,teacherId,studentId,'screenShare',false),/locked for the exam/);
+  assert.equal(updates.length,3);
 });

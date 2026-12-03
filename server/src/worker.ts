@@ -1,3 +1,4 @@
+import {migrateSubscriptions} from './services/subscriptionMigration';
 import { examWorkspaceService, socketEventPublisher } from './container';
 import connectDB from './db';
 import redis from './config/redis';
@@ -7,7 +8,9 @@ async function main() {
   if (String(process.env.RUN_BACKGROUND_JOBS).toLowerCase() !== 'true') {
     logger.info('Background workers disabled (RUN_BACKGROUND_JOBS=false)'); redis.disconnect(); return;
   }
-  await connectDB();
+  if(process.env.NODE_ENV==='production'&&!process.env.PISTON_API_KEY)throw new Error('Set PISTON_API_KEY on the backend and execution engine');
+        await connectDB();
+  await migrateSubscriptions();
   await socketEventPublisher.startRedis();
   await examWorkspaceService.startWorker();
   const subscription = (await import('./bullmq/workers/subscriptionWorker')).default;

@@ -1,3 +1,4 @@
+import { entitlements } from './EntitlementService';
 import ResetLinkModel, { IResetLink } from '../models/ResetLinkModel';
 import { ISubscription } from '../models/SubscriptionModel';
 import { IUser } from '../models/UserModel';
@@ -31,13 +32,7 @@ export class UserService implements IUserService {
             password: data.password
         });
 
-        const freeSubscription: ISubscription = await this._subscriptionRepository.findOne({ name: "Free" })
-
-        await this._userSubscriptionRepository.createSubscriptionWhenUserRegister(user.id, freeSubscription._id as string)
-
-        if (!freeSubscription) {
-            throw new HttpError(404, "Free subscription not found")
-        }
+        await entitlements.current(user.id);
         return user
     }
 
@@ -65,6 +60,7 @@ export class UserService implements IUserService {
             });
         }
 
+        await entitlements.current(user.id);
         return user;
     }
 

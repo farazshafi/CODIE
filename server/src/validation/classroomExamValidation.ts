@@ -8,9 +8,8 @@ export const functionSignatureSchema = z.object({
   returnType: z.enum(valueTypes),
 });
 const testCase = z.object({ arguments: z.array(jsonValue).max(12).optional(), input: z.string().max(4000).optional(), expectedOutput: jsonValue });
-export const examQuestionSchema = z.object({
+const examQuestionFields = z.object({
   instructions: z.string().trim().min(1).max(8000),
-  constraints: z.string().max(4000).optional(),
   language: z.enum(["JavaScript", "TypeScript", "Python", "Java", "Go", "Rust", "C++", "C#", "Ruby", "Swift"]),
   starterCode: z.string().max(12000),
   evaluationVersion: z.literal("function-v1").optional(),
@@ -20,6 +19,31 @@ export const examQuestionSchema = z.object({
   hiddenTests: z.array(testCase).max(20),
   evaluation: z.enum(["manual", "test-cases", "combined"]),
 });
+
+// Accept a direct value for a single parameter; keep persisted arguments canonical.
+// inputValue is explicit so nested arrays and json-valued parameters are unambiguous.
+function normalizeQuestionInputs(value: unknown): unknown {
+  if (!value || typeof value !== 'object') return value;
+  const question = value as Record<string, unknown>;
+  const signature = functionSignatureSchema.safeParse(question.functionSignature);
+  if (!signature.success || signature.data.parameters.length !== 1) return value;
+  const type = signature.data.parameters[0].type;
+  const result = { ...question };
+  for (const group of ['examples', 'publicTests', 'hiddenTests']) {
+    if (!Array.isArray(question[group])) continue;
+    result[group] = question[group].map(test => {
+      if (!test || typeof test !== 'object') return test;
+      const item = test as Record<string, unknown>;
+      if (Object.prototype.hasOwnProperty.call(item, 'inputValue')) return { ...item, arguments: [item.inputValue] };
+      const args = item.arguments;
+      const canonical = Array.isArray(args) && args.length === 1 && isJson(args[0]) && matchesType(args[0], type);
+      if (!canonical && type !== "json" && isJson(args) && matchesType(args, type)) return { ...item, arguments: [args] };
+      return item;
+    });
+  }
+  return result;
+}
+export const examQuestionSchema = z.preprocess(normalizeQuestionInputs, examQuestionFields);
 
 const examContentSchema = z.object({
   title: z.string().trim().min(1).max(120),
@@ -45,7 +69,7 @@ export function validateFunctionQuestion(question: z.infer<typeof examQuestionSc
 export const examStartSchema = examDraftSchema.extend({ questions: z.array(examQuestionSchema).min(1).max(30) }).superRefine(({questions},ctx)=>questions.forEach((question,index)=>validateFunctionQuestion(question,index,ctx)));
 export const examGenerationSchema = z.object({
   prompt: z.string().trim().min(1).max(2000),
-  language: examQuestionSchema.shape.language,
+  language: examQuestionFields.shape.language,
   count: z.number().int().min(1).max(5),
 });
 export type ExamContent = z.infer<typeof examContentSchema>;

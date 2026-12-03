@@ -2,6 +2,8 @@
 
 import {
   ClassroomParticipant,
+  ClassroomMediaPermissions,
+  ClassroomMediaSource,
   ClassroomSnapshot,
   getClassroomApi,
   manageParticipantApi,
@@ -12,6 +14,7 @@ import {
   setManyClassroomPermissionsApi,
   setClassroomMediaPermissionApi,
 } from "@/apis/classroomApi";
+import ClassroomConfirmation from "../_components/ClassroomConfirmation";
 import TeachingWorkspace from "../_components/TeachingWorkspace";
 import PracticeWorkspace from "../_components/PracticeWorkspace";
 import ClassroomChatPanel from "../_components/ClassroomChatPanel";
@@ -88,6 +91,7 @@ export default function ClassroomPage() {
   const [selectedStudents, setSelectedStudents] = useState<string[]>([]);
   const [isSelectingStudents, setIsSelectingStudents] = useState(false);
   const [allowStudentMessages, setAllowStudentMessages] = useState(true);
+  const [confirmEnd,setConfirmEnd]=useState(false);
   const [isExamPreparationOpen, setIsExamPreparationOpen] = useState(false);
   const [isPracticeOpen, setIsPracticeOpen] = useState(false);
   const [hasOpenedPractice, setHasOpenedPractice] = useState(false);
@@ -129,8 +133,8 @@ export default function ClassroomPage() {
     };
     const joined = presence(true);
     const left = presence(false);
-    const mediaPermission = (event: { classroomId: string; userId: string; canPublishMedia: boolean }) => {
-      if (event.classroomId === id) updateParticipant(event.userId, { canPublishMedia: event.canPublishMedia });
+    const mediaPermission = (event: { classroomId: string; userId: string; canPublishMedia: boolean; mediaPermissions: ClassroomMediaPermissions }) => {
+      if (event.classroomId === id) updateParticipant(event.userId, { canPublishMedia: event.canPublishMedia, mediaPermissions: event.mediaPermissions });
     };
     const examUpdated = (event: { classroomId: string }) => {
       if (event.classroomId !== id) return;
@@ -222,12 +226,12 @@ export default function ClassroomPage() {
   });
   const end = useMutation({
     mutationFn: () => endClassroomApi(id),
-    onSuccess: () => { refreshQueries(); toast.success("Classroom ended."); },
+    onSuccess: () => { setConfirmEnd(false); refreshQueries(); toast.success("Classroom ended."); },
     onError: (err: { response?: { data?: { message?: string } } }) =>
       toast.error(err.response?.data?.message || "Could not end the classroom."),
   });
   const setPermission = useMutation({ mutationFn: ({ targetUserId, permission }: { targetUserId: string; permission: "editor" | "viewer" }) => setClassroomPermissionApi(id, targetUserId, permission), onSuccess: refreshQueries, onError: () => toast.error("Could not update editing permission.") });
-  const setMediaPermission = useMutation({ mutationFn: ({ targetUserId, allowed }: { targetUserId: string; allowed: boolean }) => setClassroomMediaPermissionApi(id, targetUserId, allowed), onSuccess: refreshQueries, onError: () => toast.error("Could not update speaking permission.") });
+  const setMediaPermission = useMutation({ mutationFn: ({ targetUserId, source, allowed }: { targetUserId: string; source: ClassroomMediaSource; allowed: boolean }) => setClassroomMediaPermissionApi(id, targetUserId, source, allowed), onSuccess: refreshQueries, onError: () => toast.error("Could not update media permission.") });
   const setBulkPermission = useMutation({ mutationFn: (permission: "editor" | "viewer") => setManyClassroomPermissionsApi(id, selectedStudents, permission), onSuccess: () => { setSelectedStudents([]); refreshQueries(); }, onError: () => toast.error("Could not update editing permissions.") });
 
   const copy = async (value: string, type: "code" | "link") => {
@@ -288,7 +292,10 @@ export default function ClassroomPage() {
         <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="size-8 text-gray-300" aria-label={`Manage ${nameOf(participant)}`}><MoreHorizontal className="size-4" /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="dark w-56 border-white/15 bg-[#25282d] text-gray-100">
           <DropdownMenuItem disabled={setPermission.isPending} onSelect={() => setPermission.mutate({ targetUserId, permission: participant.workspacePermission === "editor" ? "viewer" : "editor" })}>{participant.workspacePermission === "editor" ? "Revoke editing permission" : "Grant editing permission"}</DropdownMenuItem>
-          <DropdownMenuItem disabled={setMediaPermission.isPending} onSelect={() => setMediaPermission.mutate({ targetUserId, allowed: !participant.canPublishMedia })}>{participant.canPublishMedia ? "Disable mic, camera, and screen sharing" : "Allow mic, camera, and screen sharing"}</DropdownMenuItem>
+          {([['microphone', 'microphone'], ['camera', 'camera'], ['screenShare', 'screen sharing']] as const).map(([source, label]) => {
+            const allowed = participant.mediaPermissions?.[source] !== false;
+            return <DropdownMenuItem key={source} disabled={setMediaPermission.isPending} onSelect={() => setMediaPermission.mutate({ targetUserId, source, allowed: !allowed })}>{allowed ? 'Block ' : 'Allow '}{label}</DropdownMenuItem>;
+          })}
           <DropdownMenuSeparator className="bg-white/10" />
           <DropdownMenuItem className="text-red-300 focus:text-red-200" disabled={manage.isPending} onSelect={() => manage.mutate({ targetUserId, action: "remove" })}>Remove from classroom</DropdownMenuItem>
         </DropdownMenuContent>
@@ -326,12 +333,13 @@ export default function ClassroomPage() {
           else prepareExam.mutate();
         }}>{prepareExam.isPending ? "Preparing…" : data.classroom.examPhase === "preparing" ? "Edit exam" : "Create Exam"}</Button>}
         {isTeacher && !isEnded && !inExam && <Button size="sm" variant="destructive" disabled={end.isPending} onClick={() => {
-          if (window.confirm("End this classroom for everyone? Students will no longer be able to join.")) end.mutate();
+          setConfirmEnd(true);
         }}>{end.isPending ? "Ending…" : "End classroom"}</Button>}
         {!isTeacher && !isEnded && <Button size="sm" variant="ghost" disabled={leave.isPending || currentParticipant?.status !== "accepted"} onClick={() => leave.mutate()}><DoorOpen className="h-4 w-4" /><span className="hidden sm:inline">Leave</span></Button>}
       </div>
     </header>
 
+    <ClassroomConfirmation open={confirmEnd} onClose={()=>setConfirmEnd(false)} onConfirm={()=>end.mutate()} pending={end.isPending} pendingLabel="Ending classroom..." title="End this classroom?" description="This ends the classroom for everyone. Students can no longer join or edit. Classroom records and existing reports will remain available." confirmLabel="End classroom" cancelLabel="Keep classroom open" destructive/>
     <div className="relative flex min-h-0 flex-1">
       {inExam || (isTeacher && isExamPreparationOpen && data.classroom.examPhase === "preparing") ? <main className={inExam && !isTeacher && !isEnded ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-2 sm:p-3" : "min-w-0 flex-1 overflow-y-auto p-4 sm:p-6"}>
         {!inExam && <Button variant="outline" className="mb-4" onClick={() => setIsExamPreparationOpen(false)}>Back to classroom</Button>}
@@ -368,7 +376,7 @@ export default function ClassroomPage() {
           </div>
           {!inExam && <>
           <div className={`flex min-h-0 flex-1 flex-col px-4 ${activePanel === "chat" ? "" : "hidden"}`}><ClassroomChatPanel typingNames={typingNames} isVisible={isSidebarOpen && activePanel === "chat"} classroomId={id} canSend={Boolean(isTeacher || data.classroom.allowStudentMessages !== false)} isEnded={isEnded} /></div>
-          <div className={`flex min-h-0 flex-1 flex-col p-4 ${activePanel === "video" ? "" : "hidden"}`}><ClassroomMediaPanel classroomId={id} userId={user?.id} isTeacher={Boolean(isTeacher)} isEnded={isEnded} canPublish={Boolean(currentParticipant?.canPublishMedia)} /></div>
+          <div className={`flex min-h-0 flex-1 flex-col p-4 ${activePanel === "video" ? "" : "hidden"}`}><ClassroomMediaPanel classroomId={id} userId={user?.id} isTeacher={Boolean(isTeacher)} isEnded={isEnded} permissions={currentParticipant?.mediaPermissions} /></div>
           <div className="border-t border-white/10 p-4">
             <Button variant="outline" className="w-full border-white/15" onClick={() => setIsInviteOpen(true)}><Copy className="mr-2 h-4 w-4" />Copy classroom code</Button>
           </div>

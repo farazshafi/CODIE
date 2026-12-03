@@ -1,3 +1,5 @@
+import {entitlements} from './EntitlementService';
+import UserSubscriptionModel from '../models/UserSubscriptionModel';
 import { Types } from "mongoose";
 import { IDiscover } from "../models/DiscoverModel";
 import { IDiscoverService } from "./interface/IDiscoverService";
@@ -140,14 +142,13 @@ export class DiscoverService implements IDiscoverService {
     async getCodeExplanation(code: string, userId: string) {
         try {
             const explanation = await generateCodeExplanation(code)
-            const subscription = await this._userSubscriptionRepo.findOne({ userId })
+            const subscription = (await entitlements.current(userId)).sub
 
             if (!subscription) {
                 throw new HttpError(404, "User subscription is not found!")
             }
 
-            subscription.aiUsage += 1
-            await subscription.save()
+            await UserSubscriptionModel.updateOne({ _id: subscription._id }, { $inc: { aiUsage: 1 } })
 
             return explanation
         } catch (error) {

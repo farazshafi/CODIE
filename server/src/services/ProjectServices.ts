@@ -1,3 +1,5 @@
+import {entitlements} from './EntitlementService';
+import {withClassroomLock} from './classroomLock';
 import mongoose from 'mongoose';
 import { IProjectRepository } from '../repositories/interface/IProjectRepository';
 import { CreateProjectType } from '../types/projectType';
@@ -26,6 +28,7 @@ export class ProjectService implements IProjectService {
     ) { }
 
     async createProject(data: CreateProjectType): Promise<IProject> {
+        return withClassroomLock("projects:"+String(data.userId),async()=>{
         try {
             const isExist = await this._projectRepository.isProjectNameExists({
                 userId: data.userId,
@@ -38,11 +41,9 @@ export class ProjectService implements IProjectService {
             }
 
             // make sure he wont create project more than (x) given in plan, and store owner plan id
-            const userPlanId = await this._userSubscriptionRepository.findOne({ userId: new mongoose.Types.ObjectId(data.userId) })
-
-            const plan = await this._subscriptionRepository.findById(userPlanId.planId.toString())
+            const {plan}=await entitlements.current(String(data.userId));
             const totalProjects = (await this._projectRepository.find({ userId: data.userId })).length
-            if (totalProjects >= plan.maxPrivateProjects) {
+            if (totalProjects >= plan.maxProjects) {
                 throw new HttpError(400, "You have reached the maximum number of projects, Upgrade your plan.");
             }
 
@@ -57,6 +58,7 @@ export class ProjectService implements IProjectService {
             }
             throw new HttpError(400, "Project name already exists for this language.");
         }
+        });
     }
 
     async getProjectsByUserId(userId: string): Promise<{

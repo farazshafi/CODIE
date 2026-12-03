@@ -1,3 +1,5 @@
+import {entitlements} from '../services/EntitlementService';
+import {HttpError} from '../utils/HttpError';
 import mongoose, { Model, Types } from "mongoose"
 import Room, { IRoom } from "../models/RoomModel"
 import { CreateRoomType } from "../types/roomType"
@@ -28,14 +30,20 @@ export class RoomRepositories extends BaseRepository<IRoom> implements IRoomRepo
     }
 
     async addUserToCollabrators(userId: string, roomId: string): Promise<IRoom> {
-        return await Room.findOneAndUpdate(
-            { roomId },
+        const room=await Room.findOne({roomId});
+        if(!room)throw new HttpError(404,'Room not found');
+        if(room.collaborators.some(c=>String(c.user)===userId))return room;
+        const {plan}=await entitlements.current(String(room.owner));
+        const updated=await Room.findOneAndUpdate(
+            { roomId, 'collaborators.user':{$ne:new mongoose.Types.ObjectId(userId)}, $expr:{$lt:[{$size:'$collaborators'},plan.maxCollaborators+1]} },
             { $addToSet: { collaborators: { user: userId, role: "viewer", joinedAt: new Date() } } },
             { new: true }
         ).populate([
             { path: "collaborators.user", select: "name" },
             { path: "owner", select: "name" }
-        ])
+        ]);
+        if(!updated)throw new HttpError(409,'Collaborator limit reached or membership changed');
+        return updated;
     }
 
     async removeUserFromCollabrators(userId: string, projectId: mongoose.Types.ObjectId | string): Promise<IRoom> {

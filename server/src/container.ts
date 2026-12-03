@@ -1,3 +1,4 @@
+import {entitlements} from './services/EntitlementService';
 import { ExamWorkspaceService } from "./services/ExamWorkspaceService";
 import { AdminController } from './controllers/AdminController';
 import { DiscoverController } from './controllers/DiscoverController';
@@ -129,8 +130,8 @@ export const classroomMediaService = new ClassroomMediaService(classroomReposito
 export const classroomWorkspaceService = new ClassroomWorkspaceService(classroomRepository, classroomWorkspaceRepository, collaborationDocumentManager, socketEventPublisher, classroomMediaService)
 export const classroomMessageService = new ClassroomMessageService(classroomRepository, classroomMessageRepository, socketEventPublisher)
 export const classroomExecutionService = new ClassroomExecutionService(classroomRepository, classroomWorkspaceRepository, classroomWorkspaceService, pistonExecutionService, socketEventPublisher)
-export const classroomService = new ClassroomService(classroomRepository, socketEventPublisher, classroomPresenceRepository, classroomWorkspaceService, classroomMediaService, id => examWorkspaceService.reconcile(id, true))
-export const classroomExamController = new ClassroomExamController(new ClassroomExamService(classroomRepository, classroomMediaService, socketEventPublisher, undefined, undefined, id => examWorkspaceService.scheduleExam(id)))
+export const classroomService = new ClassroomService(classroomRepository, socketEventPublisher, classroomPresenceRepository, classroomWorkspaceService, classroomMediaService, id => examWorkspaceService.reconcile(id, true), entitlements)
+export const classroomExamController = new ClassroomExamController(new ClassroomExamService(classroomRepository, classroomMediaService, socketEventPublisher, undefined, undefined, id => examWorkspaceService.scheduleExam(id), undefined, entitlements))
 export const starredService = new StarredService(starredRepository, discoverRepository)
 export const adminService = new AdminService(discoverService, userService, roomService, projectService, paymentService)
 

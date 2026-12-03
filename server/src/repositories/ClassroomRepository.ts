@@ -1,3 +1,4 @@
+import {ClassroomHistoryPreference} from '../models/ClassroomHistoryPreferenceModel';
 import mongoose from "mongoose";
 import ClassroomModel, { IClassroom } from "../models/ClassroomModel";
 import ClassroomParticipantModel, { IClassroomParticipant } from "../models/ClassroomParticipantModel";
@@ -31,7 +32,8 @@ export class ClassroomRepository {
   }
   async listForUser(userId: string) {
     const memberships = await ClassroomParticipantModel.find({ userId, status: { $in: ["accepted", "pending"] } }).distinct("classroomId");
-    return ClassroomModel.find({ $or: [{ ownerId: userId }, { _id: { $in: memberships } }] }).sort({ updatedAt: -1 });
+    const hidden=await ClassroomHistoryPreference.find({userId}).distinct("classroomId");
+    return ClassroomModel.find({ _id:{$nin:hidden}, $or: [{ ownerId: userId }, { _id: { $in: memberships } }] }).sort({ updatedAt: -1 });
   }
   countAcceptedStudents(classroomId: string) {
     return ClassroomParticipantModel.countDocuments({ classroomId, role: "student", status: "accepted" });

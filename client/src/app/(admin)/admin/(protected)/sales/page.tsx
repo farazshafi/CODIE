@@ -82,8 +82,8 @@ export default function SalesReportPage() {
       // Try to extract filename from headers, fallback to constructed name
       const contentDisposition = res.headers?.["content-disposition"] || res.headers?.["Content-Disposition"];
       let filename = `sales_report_${viewMode}_${selectedYear}`;
-      if (viewMode === "monthly") filename += `_${selectedMonth + 1}`;
-      if (viewMode === "daily") filename += `_${selectedMonth + 1}`;
+      if (viewMode === "monthly") filename += `_${selectedMonth}`;
+      if (viewMode === "daily") filename += `_${selectedMonth}`;
 
       if (contentDisposition) {
         const match = contentDisposition.match(/filename\*?=(?:UTF-8'')?["']?([^;"']+)/i);
@@ -185,7 +185,7 @@ export default function SalesReportPage() {
             onChange={(e) => setSelectedYear(Number(e.target.value))}
             className="bg-gray-800 text-white border border-gray-600 px-4 py-2 rounded-lg"
           >
-            <option value={2025}>2025</option>
+            {Array.from({length:10},(_,i)=>new Date().getFullYear()-i).map(y=><option key={y} value={y}>{y}</option>)}
           </select>
         )}
 
@@ -196,7 +196,7 @@ export default function SalesReportPage() {
               onChange={(e) => setSelectedYear(Number(e.target.value))}
               className="bg-gray-800 text-white border border-gray-600 px-4 py-2 rounded-lg"
             >
-              <option value={2025}>2025</option>
+              {Array.from({length:10},(_,i)=>new Date().getFullYear()-i).map(y=><option key={y} value={y}>{y}</option>)}
             </select>
 
             <select

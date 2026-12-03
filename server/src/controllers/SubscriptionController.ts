@@ -92,7 +92,7 @@ export class SubscriptionController {
     blockUnblock = async (req: Request, res: Response, next: NextFunction) => {
         try {
             const { id, status } = req.body;
-            const subscription = this._subscriptionService.findById(id)
+            const subscription = await this._subscriptionService.findById(id)
             if (!subscription) {
                 res.status(HttpStatusCode.NOT_FOUND).json({ message: "Subscription not found" })
                 return
@@ -117,26 +117,8 @@ export class SubscriptionController {
             const subscriptions = await this._subscriptionService.getSubscription();
 
             const transformed = subscriptions.map(sub => {
-                const features: string[] = [];
+                const features: string[] = ["Text chat", "Audio/video", "Live exams", "Classroom reports"];
                 const notAvailable: string[] = [];
-
-                if (sub.chatSupport?.text) {
-                    features.push("Chat");
-                } else {
-                    notAvailable.push("Chat");
-                }
-
-                if (sub.chatSupport?.voice) {
-                    features.push("Voice");
-                } else {
-                    notAvailable.push("Voice");
-                }
-
-                if (sub.aiFeature?.codeSuggestion) {
-                    features.push("AI Suggestions");
-                } else {
-                    notAvailable.push("AI Suggestions");
-                }
 
                 if (sub.aiFeature?.codeExplanation) {
                     features.push("AI Explanations");
@@ -145,9 +127,13 @@ export class SubscriptionController {
                 }
 
                 features.push(
-                    `${sub.maxPrivateProjects} private projects`,
+                    `${sub.maxProjects} projects`,
+                    `${sub.studentsPerClassroom} students per classroom`,
+                    `${sub.classroomsPerMonth} classrooms/month`,
+                    `${sub.classroomDurationMinutes} minute classrooms`,
+                    `${sub.aiGenerationsPerMonth} AI question generations/month`,
                     `${sub.maxCollaborators} collaborators`,
-                    `${sub.limits.codeExecutionsPerDay} code executions/day`
+                    `${sub.limits.codeExecutionsPerDay} personal executions/day`
                 );
 
                 return {

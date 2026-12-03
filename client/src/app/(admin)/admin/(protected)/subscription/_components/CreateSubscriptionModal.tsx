@@ -44,7 +44,7 @@ export default function CreateSubscriptionModal({
             toast.success(response.message)
             onCreate()
             onClose();
-            reset();
+            reset({chatSupport:{text:true,voice:true}});
         },
         onError: (e: ApiError) => {
             const errors = e?.response?.data?.errors;
@@ -93,7 +93,7 @@ export default function CreateSubscriptionModal({
     //useeffect
     useEffect(() => {
         if (editData) {
-            reset(editData);
+            reset({...editData,chatSupport:{text:true,voice:true}});
         } else {
             reset();
         }
@@ -134,9 +134,9 @@ export default function CreateSubscriptionModal({
                     </div>
 
                     <div>
-                        <label>Max Private Projects:</label>
-                        <input type="number" {...register('maxPrivateProjects', { valueAsNumber: true })} className="input" />
-                        <p className="text-red-500 text-sm">{errors.maxPrivateProjects?.message}</p>
+                        <label>Projects:</label>
+                        <input type="number" {...register('maxProjects', { valueAsNumber: true })} className="input" />
+                        <p className="text-red-500 text-sm">{errors.maxProjects?.message}</p>
                     </div>
 
                     <div>
@@ -145,20 +145,9 @@ export default function CreateSubscriptionModal({
                         <p className="text-red-500 text-sm">{errors.maxCollaborators?.message}</p>
                     </div>
 
-                    {/* Chat Support */}
-                    <div className="flex gap-4">
-                        <label>Chat Support:</label>
-                        <label><input type="checkbox" {...register('chatSupport.text')} /> Text</label>
-                        <label><input type="checkbox" {...register('chatSupport.voice')} /> Voice</label>
-                    </div>
-
-                    {/* AI Feature */}
-                    <div className="flex gap-4">
-                        <label>AI Features:</label>
-                        <label><input type="checkbox" {...register('aiFeature.codeSuggestion')} /> Suggestion</label>
-                        <label><input type="checkbox" {...register('aiFeature.codeExplanation')} /> Explanation</label>
-                    </div>
-
+                    {(['studentsPerClassroom','classroomsPerMonth','classroomDurationMinutes','aiGenerationsPerMonth'] as const).map(field => <div key={field}><label>{({studentsPerClassroom:'Students per classroom',classroomsPerMonth:'Classrooms per month',classroomDurationMinutes:'Classroom duration (minutes)',aiGenerationsPerMonth:'AI question generations per month'})[field]}</label><input type="number" {...register(field,{valueAsNumber:true})} className="input" /><p className="text-red-500 text-sm">{errors[field]?.message}</p></div>)}
+                    <p>Text chat, audio/video, live exams and reports are included in every plan.</p>
+                    <label><input type="checkbox" {...register('aiFeature.codeExplanation')} /> AI code explanation</label>
                     {/* Limits */}
                     <div>
                         <label>Executions Per Day:</label>

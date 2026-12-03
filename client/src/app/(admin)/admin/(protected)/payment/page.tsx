@@ -152,23 +152,7 @@ const PaymentPage = () => {
                                     {new Date(p.paymentDate).toLocaleDateString()}
                                 </td>
                                 <td className="p-3 space-x-2">
-                                    {/* Show buttons based on status */}
-                                    {p.paymentStatus !== "completed" && (
-                                        <button
-                                            onClick={() => updatePaymentStatus(p._id, "completed")}
-                                            className="px-3 py-1 bg-green-600 hover:bg-green-700 rounded text-white text-sm"
-                                        >
-                                            Mark as Completed
-                                        </button>
-                                    )}
-                                    {p.paymentStatus !== "failed" && (
-                                        <button
-                                            onClick={() => updatePaymentStatus(p._id, "failed")}
-                                            className="px-3 py-1 bg-red-600 hover:bg-red-700 rounded text-white text-sm"
-                                        >
-                                            Mark as Failed
-                                        </button>
-                                    )}
+                                    Verified by Razorpay
                                 </td>
                             </tr>
                         ))}

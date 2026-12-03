@@ -1,3 +1,4 @@
+import {entitlements} from '../services/EntitlementService';
 import mongoose from "mongoose";
 import { IInvitation } from "../models/InvitationModel";
 import { IInvitationRepository } from "../repositories/interface/IInvitationRepository";
@@ -35,8 +36,7 @@ export class InvitationService implements IInvitationService {
 
             const room = await this._roomRepository.findOne({ roomId })
             const currentContributers = room.collaborators.length - 1
-            const userSubscriptionId = (await this._userSubscriptionRepository.findOne({ userId: room.owner })).planId.toString()
-            const maxContributers = (await this._subscriptionRepository.findById(userSubscriptionId)).maxCollaborators
+            const maxContributers = (await entitlements.current(String(room.owner))).plan.maxCollaborators
             if (currentContributers >= maxContributers) {
                 throw new HttpError(400, "Maximum number of collaborators reached for this room. Please upgrade your plan");
             }

@@ -4,6 +4,9 @@ export type ClassroomJoinPolicy = "automatic" | "approval";
 export type ClassroomStatus = "active" | "ended";
 export type ClassroomParticipantStatus = "pending" | "accepted" | "rejected" | "removed";
 
+export type ClassroomMediaPermissions = { microphone: boolean; camera: boolean; screenShare: boolean };
+export type ClassroomMediaSource = keyof ClassroomMediaPermissions;
+
 export interface ClassroomParticipant {
   _id: string;
   classroomId: string;
@@ -11,6 +14,7 @@ export interface ClassroomParticipant {
   role: "teacher" | "student";
   workspacePermission?: "editor" | "viewer";
   canPublishMedia?: boolean;
+  mediaPermissions?: ClassroomMediaPermissions;
   status: ClassroomParticipantStatus;
   joinedAt?: string;
   lastSeenAt?: string;
@@ -76,6 +80,11 @@ export const executeClassroomPracticeApi = async (id: string) => (await API.post
 export const setClassroomPermissionApi = async (id: string, userId: string, workspacePermission: "editor" | "viewer") => (await API.patch(`/classrooms/${id}/participants/${userId}/permission`, { workspacePermission })).data.data;
 export const setManyClassroomPermissionsApi = async (id: string, userIds: string[], workspacePermission: "editor" | "viewer") => (await API.patch(`/classrooms/${id}/permissions`, { userIds, workspacePermission })).data.data;
 export const resetClassroomPermissionsApi = async (id: string) => (await API.post(`/classrooms/${id}/permissions/reset`)).data.data;
-export const setClassroomMediaPermissionApi = async (id: string, userId: string, canPublishMedia: boolean) => (await API.patch(`/classrooms/${id}/participants/${userId}/media-permission`, { canPublishMedia })).data.data;
+export const setClassroomMediaPermissionApi = async (id: string, userId: string, source: ClassroomMediaSource, allowed: boolean) => (await API.patch(`/classrooms/${id}/participants/${userId}/media-permission`, { source, allowed })).data.data;
 export const getClassroomMessagesApi = async (id: string) => (await API.get(`/classrooms/${id}/messages`)).data.data as ClassroomMessage[];
 export const sendClassroomMessageApi = async (id: string, content: string) => (await API.post(`/classrooms/${id}/messages`, { content })).data.data as ClassroomMessage;
+
+export interface ClassroomHistoryPage {items:Classroom[];total:number;page:number;limit:number;totalPages:number}
+export const listActiveClassroomsApi=async():Promise<Classroom[]> => (await API.get('/classrooms/active')).data.data;
+export const listClassroomHistoryApi=async(page:number,limit=9):Promise<ClassroomHistoryPage> => (await API.get('/classrooms/history',{params:{page,limit}})).data.data;
+export const removeClassroomHistoryApi=async(id:string)=> (await API.delete('/classrooms/'+id+'/history')).data;

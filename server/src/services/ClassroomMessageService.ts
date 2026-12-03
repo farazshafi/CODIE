@@ -21,7 +21,7 @@ export class ClassroomMessageService {
 
   private async sendMessage(classroomId: string, userId: string, content: string) {
     const { classroom, role } = await this.requireMember(classroomId, userId);
-    if (classroom.status !== "active") throw new HttpError(409, "This classroom has ended");
+    if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "This classroom has ended");
     if (isClassroomInExam(classroom)) throw new HttpError(409, "Classroom chat is closed for the exam");
     if (role === "student" && !classroom.allowStudentMessages) throw new HttpError(403, "Student messaging is disabled");
     const normalized = content.trim();
@@ -36,7 +36,7 @@ export class ClassroomMessageService {
   async canSend(classroomId: string, userId: string) {
     try {
       const { classroom, role } = await this.requireMember(classroomId, userId);
-      return classroom.status === "active" && !isClassroomInExam(classroom) && (role === "teacher" || classroom.allowStudentMessages);
+      return (classroom.status === "active" && !(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now())) && !isClassroomInExam(classroom) && (role === "teacher" || classroom.allowStudentMessages);
     } catch { return false; }
   }
 

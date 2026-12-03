@@ -1,3 +1,7 @@
+import {billing} from '../services/BillingService';
+import {entitlements} from '../services/EntitlementService';
+import {HttpError} from '../utils/HttpError';
+import {z} from 'zod';
 import { NextFunction, Request, Response } from "express";
 import { IUserSubscriptionService } from "../services/interface/IUserSubscriptionService";
 import { razorpayInstance } from "../config/razorpay";
@@ -13,15 +17,23 @@ export class UserSubscriptionController {
     getUserSubscription = async (req: Request, res: Response, next: NextFunction) => {
         try {
             const { userId } = req.params
+            if(userId!==req.user.id)throw new HttpError(403,"You can only read your own subscription");
             const userPlan = await this._userSubscriptionService.findUserSubscription(userId)
             const userSubsription = await this._userSubscriptionService.getUserSubscription(userId)
 
             const response = new ApiResponse(HttpStatusCode.OK, {
-                text: userPlan.chatSupport.text,
-                voice: userPlan.chatSupport.voice,
+                text: true,
+                voice: true,
                 id: userPlan.id, name: userPlan.name,
                 pricePerMonth: userPlan.pricePerMonth,
-                maxPrivateProjects: userPlan.maxPrivateProjects,
+                maxProjects: userPlan.maxProjects,
+                maxCollaborators:userPlan.maxCollaborators,
+                studentsPerClassroom:userPlan.studentsPerClassroom,
+                classroomsPerMonth:userPlan.classroomsPerMonth,
+                classroomDurationMinutes:userPlan.classroomDurationMinutes,
+                aiGenerationsPerMonth:userPlan.aiGenerationsPerMonth,
+                limits:userPlan.limits,
+                usage: userId===req.user.id ? await entitlements.usage(userId): [],
                 nextPlanId: userSubsription.nextPlan,
                 endDate: userSubsription.endDate,
                 startDate: userSubsription.startDate,
@@ -35,15 +47,9 @@ export class UserSubscriptionController {
 
     subscribeToPlan = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { amount, currency } = req.body
-
-            const options = {
-                amount: amount * 100, // by default it treat as paisa
-                currency: currency || "INR",
-            }
-
-            const { id } = await razorpayInstance.orders.create(options)
-            const response = new ApiResponse(HttpStatusCode.CREATED, { id, amount, currency }, "Successfully Subscribed")
+            const {planId}=z.object({planId:z.string().regex(/^[a-f0-9]{24}$/i)}).parse(req.body);
+            const order=await billing.create(req.user.id,planId);
+            const response = new ApiResponse(HttpStatusCode.CREATED, order, "Payment order created")
             res.status(response.statusCode).json(response)
         } catch (error) {
             next(error)
@@ -52,9 +58,9 @@ export class UserSubscriptionController {
 
     verifyPaymentAndUpdateUserSubscription = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { razorpay_order_id, razorpay_payment_id, razorpay_signature, userId, planId, amount } = req.body
+            const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body
 
-            const userSub = await this._userSubscriptionService.verifyPaymentAndUpdateUserSubscription(razorpay_order_id, razorpay_payment_id, razorpay_signature, userId, planId, amount)
+            const userSub = await this._userSubscriptionService.verifyPaymentAndUpdateUserSubscription(razorpay_order_id, razorpay_payment_id, razorpay_signature, req.user.id, "", 0)
 
             const response = new ApiResponse(HttpStatusCode.OK, userSub, "Successfully Subscribed To see details navigate to profile.")
             res.status(response.statusCode).json(response)
@@ -66,7 +72,7 @@ export class UserSubscriptionController {
 
     downgradeToFree = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { userId } = req.body
+            const userId = req.user.id
             if (!userId) {
                 const response = new ApiResponse(HttpStatusCode.BAD_REQUEST, null, "User id is required")
                 res.status(response.statusCode).json(response)

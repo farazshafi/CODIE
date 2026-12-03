@@ -1,11 +1,13 @@
 "use client";
 
-import { createClassroomApi, listClassroomsApi, joinClassroomApi, Classroom, ClassroomJoinPolicy } from "@/apis/classroomApi";
+import {useUserStore} from '@/stores/userStore';
+import { createClassroomApi, listActiveClassroomsApi, listClassroomHistoryApi, removeClassroomHistoryApi, joinClassroomApi, Classroom, ClassroomJoinPolicy } from "@/apis/classroomApi";
 import Navbar from "@/components/ui/navbar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from "@/components/ui/dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, BookOpen, Plus, UsersRound, DoorOpen, CircleDot, History } from "lucide-react";
+import { ArrowRight, BookOpen, Plus, UsersRound, DoorOpen, CircleDot, History, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { toast } from "sonner";
@@ -17,15 +19,23 @@ const cardClass = "rounded-xl border border-white/15 bg-[#202226] p-5 transition
 
 export default function ClassroomsPage() {
   const router = useRouter();
+  const subscription=useUserStore(state=>state.subscription);
+  const studentLimit=subscription?.studentsPerClassroom || 5;
   const queryClient = useQueryClient();
   const { socket } = useSocket();
-  const { data: classrooms = [], isLoading, error } = useQuery({ queryKey: ["classrooms"], queryFn: listClassroomsApi });
+  const userId=useUserStore(state=>state.user?.id);
+  const { data: classrooms = [], isLoading, error } = useQuery({ queryKey: ["classrooms",userId,"active"], queryFn: listActiveClassroomsApi });
+  const [historyPage,setHistoryPage]=useState(1);
+  const [removing,setRemoving]=useState<Classroom|null>(null);
+  const history=useQuery({queryKey:["classrooms",userId,"history",historyPage],queryFn:()=>listClassroomHistoryApi(historyPage)});
+  useEffect(()=>{if(history.data&&history.data.page!==historyPage)setHistoryPage(history.data.page);},[history.data,historyPage]);
+  const removeHistory=useMutation({mutationFn:removeClassroomHistoryApi,onSuccess:async()=>{setRemoving(null);await queryClient.invalidateQueries({queryKey:["classrooms"]});toast.success("Removed from your history");},onError:()=>toast.error("Could not remove this classroom. Please retry.")});
   const [showCreate, setShowCreate] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const [name, setName] = useState("");
   const [topic, setTopic] = useState("");
   const [language, setLanguage] = useState("JavaScript");
-  const [maxParticipants, setMaxParticipants] = useState("30");
+  const [maxParticipants, setMaxParticipants] = useState("5");
   const [joinPolicy, setJoinPolicy] = useState<ClassroomJoinPolicy>("automatic");
   const [joinCode, setJoinCode] = useState("");
   const [waitingClassroom, setWaitingClassroom] = useState<Classroom | null>(null);
@@ -48,7 +58,7 @@ export default function ClassroomsPage() {
       void queryClient.invalidateQueries({ queryKey: ["classrooms"] });
       router.push(`/classrooms/${classroom._id}`);
     },
-    onError: () => toast.error("Could not create the classroom."),
+    onError: (error: {response?:{data?:{message?:string}}}) => toast.error(error.response?.data?.message || "Could not create the classroom."),
   });
   const join = useMutation({
     mutationFn: joinClassroomApi,
@@ -73,7 +83,7 @@ export default function ClassroomsPage() {
     if (joinCode.trim()) join.mutate(joinCode.trim());
   };
   const active = classrooms.filter((classroom) => classroom.status === "active");
-  const ended = classrooms.filter((classroom) => classroom.status === "ended");
+  const ended = history.data?.items || [];
 
   return <div className="dark min-h-screen bg-[#1b1d20] text-white">
     <Navbar />
@@ -97,7 +107,7 @@ export default function ClassroomsPage() {
         <label className="grid gap-1.5 text-sm">Classroom name<Input required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Data Structures" /></label>
         <label className="grid gap-1.5 text-sm">Topic (optional)<Input maxLength={160} value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="e.g. Hash tables" /></label>
         <label className="grid gap-1.5 text-sm">Programming language<select className="h-10 rounded-md border border-white/15 bg-[#17191c] px-3" value={language} onChange={(event) => setLanguage(event.target.value)}><option>JavaScript</option><option>TypeScript</option><option>Python</option><option>Java</option><option>C++</option><option>Go</option></select></label>
-        <label className="grid gap-1.5 text-sm">Maximum students<Input type="number" min={1} max={1000} required value={maxParticipants} onChange={(event) => setMaxParticipants(event.target.value)} /></label>
+        <label className="grid gap-1.5 text-sm">Maximum students<Input type="number" min={1} max={studentLimit} required value={maxParticipants} onChange={(event) => setMaxParticipants(event.target.value)} /></label>
         <label className="grid gap-1.5 text-sm sm:col-span-2">Joining permission<select className="h-10 rounded-md border border-white/15 bg-[#17191c] px-3" value={joinPolicy} onChange={(event) => setJoinPolicy(event.target.value as ClassroomJoinPolicy)}><option value="automatic">Anyone with the classroom code</option><option value="approval">Teacher approval required</option></select></label>
         <div className="flex gap-3 sm:col-span-2"><Button type="submit" disabled={create.isPending || !name.trim()}>{create.isPending ? "Creating…" : "Create and enter"}</Button><Button type="button" variant="outline" onClick={() => setShowCreate(false)}>Cancel</Button></div>
       </form>}
@@ -114,12 +124,14 @@ export default function ClassroomsPage() {
             <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">{classroom.name}</h3><p className="mt-1 text-sm text-gray-400">{classroom.topic ? `${classroom.topic} · ` : ""}{classroom.language} · Up to {classroom.maxParticipants} students</p></div><span className="rounded-full bg-green-500/15 px-3 py-1 text-xs font-medium text-green-300">Live</span></div>
           </Link>)}</div> : <div className="rounded-xl border border-dashed border-white/15 px-5 py-8 text-center text-sm text-gray-400">No active classrooms yet. Create one or join with a classroom code.</div>}
         </section>
-        <section><h2 className="mb-3 flex items-center gap-2 text-lg font-semibold"><History className="h-4 w-4 text-gray-400" />Previous classrooms</h2>
-          {ended.length ? <div className="grid gap-3">{ended.map((classroom) => <Link key={classroom._id} href={`/classrooms/${classroom._id}`} className={cardClass}>
-            <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">{classroom.name}</h3><p className="mt-1 text-sm text-gray-400">{new Date(classroom.endedAt || classroom.updatedAt).toLocaleDateString()} · Completed</p></div><span className="inline-flex items-center gap-2 text-sm text-gray-400"><BookOpen className="h-4 w-4" />View report</span></div>
-          </Link>)}</div> : <div className="rounded-xl border border-dashed border-white/15 px-5 py-8 text-center text-sm text-gray-400">Ended classrooms will appear here.</div>}
+        <section aria-label="Previous classrooms"><div className="mb-3 flex items-center justify-between"><h2 className="flex items-center gap-2 text-lg font-semibold"><History className="h-4 w-4 text-gray-400"/>Previous classrooms</h2><span className="text-sm text-gray-400">{history.data?.total||0} records</span></div>
+          {history.isLoading?<p className="py-6 text-gray-400">Loading previous classrooms...</p>:history.error?<div role="alert" className="py-6 text-red-300">Could not load history. <button className="underline" onClick={()=>void history.refetch()}>Retry</button></div>:ended.length?<>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{ended.map(classroom=><article key={classroom._id} className="flex min-w-0 flex-col rounded-xl border border-white/15 bg-[#202226] p-4"><div className="mb-2 flex items-start justify-between gap-2"><h3 className="break-words font-semibold">{classroom.name}</h3><button type="button" aria-label={"Remove "+classroom.name+" from your history"} title="Remove from my history" onClick={()=>setRemoving(classroom)} className="shrink-0 rounded p-2 text-gray-400 hover:bg-red-500/15 hover:text-red-300"><Trash2 className="h-4 w-4"/></button></div><p className="text-sm text-gray-400">{classroom.language} · {classroom.ownerId===userId?'Hosted':'Attended'}</p><p className="mt-1 text-xs text-gray-400">{new Date(classroom.endedAt||classroom.updatedAt).toLocaleDateString()} · Completed</p><Link href={'/classrooms/'+classroom._id} className="mt-4 inline-flex items-center gap-2 text-sm text-green-300 hover:underline"><BookOpen className="h-4 w-4"/>View report</Link></article>)}</div>
+          <nav aria-label="Previous classroom pages" className="mt-5 flex flex-wrap items-center justify-between gap-3"><Button variant="outline" disabled={historyPage<=1||history.isFetching} onClick={()=>setHistoryPage(p=>p-1)}>Previous</Button><span className="text-sm text-gray-400">Page {history.data?.page||1} of {history.data?.totalPages||1}</span><Button variant="outline" disabled={historyPage>=(history.data?.totalPages||1)||history.isFetching} onClick={()=>setHistoryPage(p=>p+1)}>Next</Button></nav>
+          </>:<div className="rounded-xl border border-dashed border-white/15 px-5 py-8 text-center text-sm text-gray-400">No previous classrooms to show.</div>}
         </section>
       </>}
+      <Dialog open={!!removing} onOpenChange={open=>{if(!open&&!removeHistory.isPending)setRemoving(null);}}><DialogContent className="border-white/20 bg-[#202226] text-white"><DialogHeader><DialogTitle>Remove from your history?</DialogTitle><DialogDescription className="text-gray-300">{removing?.name} and its report will disappear from your classroom list. Other participants will still have their records. No classroom or exam data is deleted.</DialogDescription></DialogHeader><div className="mt-4 flex justify-end gap-3"><Button autoFocus variant="outline" disabled={removeHistory.isPending} onClick={()=>setRemoving(null)}>Cancel</Button><Button disabled={removeHistory.isPending||!removing} onClick={()=>{if(removing)removeHistory.mutate(removing._id);}}>{removeHistory.isPending?'Removing...':'Remove for me'}</Button></div></DialogContent></Dialog>
       <div className="mt-8 flex items-center gap-2 text-xs text-gray-500"><UsersRound className="h-4 w-4" />Students can join any time while the classroom is active and unlocked.</div>
     </main>
   </div>;

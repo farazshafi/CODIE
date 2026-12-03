@@ -1,3 +1,4 @@
+import {entitlements} from '../../services/EntitlementService';
 import { IRoomRepository } from '../../repositories/interface/IRoomRepository';
 import { RequestData } from '../../types/roomTypes';
 import { IUserSocketRepository } from '../repositories/interface/IUserSocketRepository';
@@ -41,8 +42,7 @@ export class RoomSocketService implements IRoomSocketService {
 
 
         const currentContributers = room.collaborators.length - 1
-        const userSubscriptionId = (await this._userSubscriptionRepository.findOne({ userId: room.owner })).planId.toString()
-        const maxContributers = (await this._subscriptionRepository.findById(userSubscriptionId)).maxCollaborators
+        const maxContributers = (await entitlements.current(String(room.owner))).plan.maxCollaborators
         if (currentContributers >= maxContributers) {
             return { error: "Room is full" }
         }

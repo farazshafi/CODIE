@@ -1,5 +1,5 @@
 "use client";
-import { ExamCase, JsonValue, examValue } from "@/apis/classroomExamApi";
+import { ExamCase, JsonValue, examValue, examInputs } from "@/apis/classroomExamApi";
 import { toast } from "sonner";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Room, RoomEvent, Track } from "livekit-client";
@@ -18,7 +18,7 @@ export type TestResult = {
 };
 export type Evaluation = {
     outcome: string;
-    submissionId?: string; submissionRevision?: number; answerRevision?: number; codeHash?: string; stale?: boolean; terminal?: boolean; retryable?: boolean; legacy?: boolean;
+    submissionCount?: number; submissionId?: string; submissionRevision?: number; answerRevision?: number; codeHash?: string; stale?: boolean; terminal?: boolean; retryable?: boolean; legacy?: boolean;
     code?: string;
     hiddenPassed?: number;
     hiddenTotal?: number;
@@ -146,7 +146,7 @@ export function TestResults({tests,cases,running=false}:{tests:TestResult[];case
   return <div className="space-y-3">{list.map((test,i)=>{
     const result=tests[i],state=result?(result.passed?'Passed':'Failed'):running?(i===tests.length?'Running':'Queued'):'Not run';
     const legacy=test.arguments===undefined;
-    const fields=[[legacy?'Input (historical)':'Function arguments',legacy?test.input:examValue(test.arguments)],[legacy?'Expected output (historical)':'Expected return value',legacy?String(test.expectedOutput):examValue(test.expectedOutput)],[legacy?'Actual output (historical)':'Actual return value',result?(legacy?result.actualOutput:examValue(result.actualValue)):'—']];
+    const fields=[[legacy?'Input (historical)':'Input',legacy?test.input:examInputs(test.arguments!)],[legacy?'Expected output (historical)':'Expected return value',legacy?String(test.expectedOutput):examValue(test.expectedOutput)],[legacy?'Actual output (historical)':'Actual return value',result?(legacy?result.actualOutput:examValue(result.actualValue)):'—']];
     return <details key={i} open className="overflow-hidden rounded-lg border border-white/10 bg-black/10 text-xs"><summary className="cursor-pointer px-4 py-3"><span className={state==='Passed'?'text-emerald-300':state==='Failed'?'text-rose-300':'text-slate-400'}>Public test {i+1} · {state}</span>{result&&<span className="ml-3 text-slate-500">{result.durationMs} ms</span>}</summary><div className="grid gap-3 border-t border-white/5 p-4 sm:grid-cols-3">{fields.map(([label,value])=><div className="min-w-0" key={label}><p className="mb-2 text-slate-500">{label}</p><pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-white/5 p-3 font-mono text-slate-200">{value||'(empty)'}</pre></div>)}</div>{result?.error&&<pre role="alert" className="max-h-48 overflow-auto whitespace-pre-wrap break-words border-t border-rose-400/10 bg-rose-400/5 p-4 text-rose-300">{result.errorKind?result.errorKind+': ':''}{result.error}</pre>}</details>;
   })}</div>;
 }

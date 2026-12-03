@@ -9,7 +9,8 @@ import { Evaluation, TestResults } from "./ExamMonitoringShared";
 export const editorLanguage = (language?: string) => ({ "C++": "cpp", "C#": "csharp" }[language || ""] || language?.toLowerCase());
 export const duration = (ms?: number) => ms === undefined ? "—" : `${Math.floor(ms / 60000)}m ${Math.floor(ms / 1000) % 60}s`;
 export const pendingResult = (r: Evaluation) => r.outcome === "Pending evaluation" || r.outcome === "Pending manual review";
-export const evaluationLabel = (r: Evaluation) => r.processing==='Error'?'Infrastructure error':r.processing==='Retrying'?'Retrying evaluation':r.outcome==='Pending evaluation'?(r.processing==='Running'?'Running':'Queued'):r.outcome;
+export const evaluationLabel = (r: Evaluation) => r.processing==='Error'?'Infrastructure error':r.processing==='Retrying'?'Retrying evaluation':r.outcome==='Pending evaluation'?(r.processing==='Running'?'Running':'Queued'):r.outcome === 'Not attempted' ? 'Unanswered' : r.outcome;
+export const submissionTotal = (results: Evaluation[]): number | string => results.some(r => r.submissionCount === undefined && r.outcome !== 'Not attempted') ? '—' : results.reduce((total, r) => total + (r.submissionCount || 0), 0);
 export const testCounts = (results: Evaluation[]) => results.reduce((sum, r) => ({
   passed: sum.passed + (r.tests || []).filter(t => t.passed).length + (r.hiddenPassed || 0),
   total: sum.total + (r.tests || []).length + (r.hiddenTotal || 0),
@@ -17,18 +18,20 @@ export const testCounts = (results: Evaluation[]) => results.reduce((sum, r) => 
 
 export function ResultBadge({ outcome }: { outcome: string }) {
   const tone = outcome === "Passed" ? "bg-emerald-400/10 text-emerald-300" : (outcome === "Failed" || outcome.toLowerCase().includes("error")) ? "bg-rose-400/10 text-rose-300" : (outcome.startsWith("Pending") || ["Queued","Running","Retrying evaluation"].includes(outcome)) ? "bg-amber-400/10 text-amber-200" : "bg-white/5 text-slate-400";
-  return <span className={`inline-flex rounded-md px-2.5 py-1 text-xs font-medium ${tone}`}>{outcome}</span>;
+  return <span className={`inline-flex rounded-md px-2.5 py-1 text-xs font-medium ${tone}`} title={outcome === "Not attempted" ? "No solution was submitted for this question." : undefined}>{outcome === "Not attempted" ? "Unanswered" : outcome}</span>;
 }
 
 export function ResultStats({ results, timeTakenMs }: { results: Evaluation[]; timeTakenMs?: number }) {
   const tests = testCounts(results);
-  const items = [["Total questions", results.length], ["Passed", results.filter(r => r.outcome === "Passed").length], ["Failed", results.filter(r => r.outcome === "Failed").length], ["Not attempted", results.filter(r => r.outcome === "Not attempted").length], ["Pending review", results.filter(pendingResult).length], ["Tests passed", `${tests.passed}/${tests.total}`], ["Time taken", duration(timeTakenMs)]];
+  const items = [["Total questions", results.length], ["Passed", results.filter(r => r.outcome === "Passed").length], ["Failed", results.filter(r => r.outcome === "Failed").length], ["Unanswered", results.filter(r => r.outcome === "Not attempted").length], ["Submissions", submissionTotal(results)], ["Pending review", results.filter(pendingResult).length], ["Tests passed", `${tests.passed}/${tests.total}`], ["Time taken", duration(timeTakenMs)]];
   return <div className="gap-2" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(110px,1fr))"}}>{items.map(([label, value]) => <div key={label} className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2"><p className="text-xs text-slate-400">{label}</p><p className="mt-1 text-lg font-semibold tabular-nums text-slate-100">{value}</p></div>)}</div>;
 }
 
 export function EvaluationDetails({ result, onRetry }: { result?: Evaluation; onRetry?:()=>Promise<void> }) {
   if (!result) return <p className="text-sm text-slate-500">Submit your solution to evaluate it.</p>;
   return <div className="space-y-3">
+    <p className="text-xs text-slate-400">Submissions: {result.submissionCount ?? (result.outcome === "Not attempted" ? 0 : "—")}</p>
+    {result.outcome === "Not attempted" && <p className="text-sm text-slate-400">No solution was submitted for this question.</p>}
     <div className="flex flex-wrap items-center gap-3"><ResultBadge outcome={result.processing==="Error"?"Infrastructure error":result.processing==="Retrying"?"Retrying evaluation":result.outcome==="Pending evaluation"?(result.processing==="Running"?"Running":"Queued"):result.outcome}/>{result.processing && result.outcome === "Pending evaluation" && <span role="status" className="text-xs text-amber-200">{result.processing === "Running" ? "Evaluating solution…" : result.processing === "Error" ? "Evaluation needs attention" : "Waiting for evaluation…"}</span>}</div>
     {result.outcome === "Pending manual review" && <p role="status" className="text-sm text-amber-200">Awaiting teacher review. This result will update automatically.</p>}
     {result.error && <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-400/5 p-3 text-sm text-rose-300">{result.error}</p>}
@@ -54,6 +57,7 @@ export default function ExamResults({ title, questions, results, submittedAt, ti
   return <section className="mx-auto w-full max-w-[1600px] shrink-0 space-y-4" aria-label="Exam results">
     <header className="flex flex-wrap items-start justify-between gap-4"><div><p className="mb-2 flex items-center gap-2 text-xs text-emerald-300"><CheckCircle2 className="size-4"/>Exam completed · Answers submitted</p><h2 className="text-2xl font-semibold tracking-tight">{title || "Exam results"}</h2><p className="mt-2 text-sm text-slate-400">{pending ? "Evaluation in progress. Results update automatically." : "Your final question results and submitted solutions."}</p></div><div className="text-right text-xs text-slate-400"><p className="flex items-center justify-end gap-2"><Clock3 className="size-4"/>{duration(timeTakenMs)}</p>{submittedAt && <p className="mt-2">Submitted {new Date(submittedAt).toLocaleString()}</p>}</div></header>
     <ResultStats results={results} timeTakenMs={timeTakenMs}/>
+    <p className="text-xs leading-5 text-slate-400">Unanswered means no solution was submitted. Submissions include new solutions and resubmissions; runs and evaluation retries are excluded.</p>
 
     <nav aria-label="Question results" className="flex flex-wrap gap-2 pb-1" style={{maxHeight:112,overflowY:"auto"}}>
       {results.map((r, i) => <button key={i} onClick={() => select(i)} aria-current={i === index ? "page" : undefined} className={"flex shrink-0 items-center gap-3 rounded-lg border px-3 py-2 text-left " + (i === index ? "border-emerald-400/40 bg-emerald-400/5" : "border-white/10 bg-white/[0.02]")}>

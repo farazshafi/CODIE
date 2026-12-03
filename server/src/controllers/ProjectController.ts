@@ -16,8 +16,8 @@ export class ProjectController {
     try {
       const projectData = req.body;
       const newProject = await this._projectService.createProject({
-        userId: req.user.id,
-        ...projectData
+        ...projectData,
+        userId: req.user.id
       });
 
       const response = new ApiResponse(HttpStatusCode.CREATED, newProject, "Project created succesfully")

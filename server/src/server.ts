@@ -1,3 +1,5 @@
+import {startClassroomExpiry} from './services/classroomExpiry';
+import { migrateSubscriptions } from './services/subscriptionMigration';
 import { examWorkspaceService } from "./container";
 import http from 'http';
 import app from './app';
@@ -11,7 +13,9 @@ const shouldRunBackgroundJobs = String(process.env.RUN_BACKGROUND_JOBS).toLowerC
 
 const startServer = async () => {
     try {
+        if(process.env.NODE_ENV==='production'&&!process.env.PISTON_API_KEY)throw new Error('Set PISTON_API_KEY on the backend and execution engine');
         await connectDB();
+        await migrateSubscriptions();
 
 
         if (shouldRunBackgroundJobs) {
@@ -24,6 +28,7 @@ const startServer = async () => {
             logger.info("Exam submissions will remain queued unless a standalone grading worker is running");
         }
 
+        const stopExpiry=startClassroomExpiry();
         const server = http.createServer(app);
 
         const socketManager = new SocketManager(server);
@@ -32,6 +37,7 @@ const startServer = async () => {
         let shuttingDown = false;
         const shutdown = async () => {
             if (shuttingDown) return; shuttingDown = true;
+            stopExpiry();
             server.close();
             await examWorkspaceService.stopWorker();
             if (shouldRunBackgroundJobs) await import('./bullmq/workers/subscriptionWorker').then(module => module.default.close());

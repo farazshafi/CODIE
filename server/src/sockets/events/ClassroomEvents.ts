@@ -23,7 +23,7 @@ export class ClassroomEvents implements IEventHandler {
         const userId = socket.data.userId as string;
         if (!id || !userId || !(await this.service.canAccess(id, userId))) return;
         const classroom = await this.repo.findById(id);
-        if (!classroom || classroom.status !== "active" || isClassroomInExam(classroom) || (classroom.ownerId.toString() !== userId && classroom.allowStudentMessages === false)) return;
+        if (!classroom || (classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now())) || isClassroomInExam(classroom) || (classroom.ownerId.toString() !== userId && classroom.allowStudentMessages === false)) return;
         const now = Date.now();
         if (data.typing && now - (socket.data.lastClassroomTypingAt || 0) < 1000) return;
         socket.data.lastClassroomTypingAt = now;

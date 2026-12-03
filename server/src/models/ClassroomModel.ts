@@ -26,6 +26,7 @@ export interface IClassroom extends Document {
   allowStudentMessages: boolean;
   startedAt: Date;
   endedAt?: Date;
+  expiresAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -49,6 +50,7 @@ const classroomSchema = new Schema<IClassroom>({
   allowStudentMessages: { type: Boolean, required: true, default: true },
   startedAt: { type: Date, required: true, default: Date.now },
   endedAt: { type: Date },
+  expiresAt: {type:Date,index:true},
 }, { timestamps: true });
 
 classroomSchema.index({ ownerId: 1, updatedAt: -1 });

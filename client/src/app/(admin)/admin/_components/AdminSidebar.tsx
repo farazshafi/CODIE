@@ -44,7 +44,8 @@ const AdminSidebar = () => {
                 </Link>
             </div>
 
-            <div className="flex flex-col flex-1 space-y-2 px-2">
+            <div className="flex flex-col flex-1 space-y-2 px-2 overflow-y-auto">
+{[["classrooms","Classrooms"],["exams","Exams"],["user-insights","User insights"],["health","System health"],["resources","Resource usage"]].map(([route,label])=><Link key={route} href={"/admin/"+route} className="flex items-center rounded-md p-3 text-gray-300 hover:bg-white/10"><LayoutGrid className="h-5 w-5"/><span className="ml-3 hidden md:inline">{label}</span></Link>)}
                 <Link
                     href="/admin/dashboard"
                     className={`p-3 rounded-md transition-colors hover:scale-105 transform duration-200 flex items-center 

@@ -1,3 +1,7 @@
+import {recordMediaEvent} from './models/ResourceEventModel';
+import {LiveKitMediaService} from './services/LiveKitMediaService';
+import insightsRouter from './routes/insightsRouter';
+import {billing} from './services/BillingService';
 import express from "express";
 import userRouter from "./routes/userRouter";
 import projectRouter from "./routes/projectRouter";
@@ -24,12 +28,14 @@ import cors from "cors";
 import { getAllowedOrigins, isOriginAllowed } from "./config/origins";
 
 const app = express();
+app.post('/api/payment/webhook',express.raw({type:'application/json',limit:'256kb'}),async(req,res,next)=>{try{await billing.webhook(req.body,req.get('x-razorpay-signature')||'');res.sendStatus(200);}catch(error){next(error);}});
 
 app.post("/api/livekit/webhook", express.raw({ type: ["application/webhook+json", "application/json"], limit: "64kb" }), async (req, res) => {
   const token = req.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token || !Buffer.isBuffer(req.body)) { res.sendStatus(401); return; }
   try {
     const activity = await classroomMediaService.handleWebhook(token, req.body);
+    await recordMediaEvent(LiveKitMediaService.fromEnv().verifyWebhook(token, req.body));
     if (activity) socketEventPublisher.publishClassroomEvent(activity.classroomId, "classroom:media:activity", activity);
     res.sendStatus(204);
   } catch (error) {
@@ -67,6 +73,7 @@ app.get("/api/health", (_req, res) => {
   res.status(200).json({ status: "ok" });
 });
 
+app.use('/api/insights',insightsRouter);
 // User Routes
 app.use("/api", userRouter);
 app.use("/api/project", projectRouter);

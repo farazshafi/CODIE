@@ -1,3 +1,6 @@
+import mongoose from 'mongoose';
+import ClassroomModel from '../models/ClassroomModel';
+import {EntitlementService} from './EntitlementService';
 import crypto from "crypto";
 import { ClassroomRepository } from "../repositories/ClassroomRepository";
 import { SocketEventPublisher } from "../sockets/SocketEventPublisher";
@@ -17,14 +20,17 @@ export class ClassroomService implements IClassroomService {
     private readonly workspaceInitializer: { initialize(classroomId: string): Promise<unknown> },
     private readonly media: ClassroomMediaService,
     private readonly onExamEnd?: (id: string) => Promise<void>,
+    private readonly entitlement?: EntitlementService,
   ) { }
 
   async create(userId: string, input: CreateClassroomInput) {
+    const plan=this.entitlement ? (await this.entitlement.current(userId)).plan : null;
+    if(plan && input.maxParticipants>plan.studentsPerClassroom)throw new HttpError(403,`Your plan allows up to ${plan.studentsPerClassroom} students`);
     let classroom;
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         const joinCode = crypto.randomBytes(6).toString("hex").toUpperCase();
-        classroom = await this.repo.createClassroom({
+        const data = {
           ownerId: userId as never,
           name: input.name.trim(),
           topic: input.topic?.trim() || undefined,
@@ -33,9 +39,14 @@ export class ClassroomService implements IClassroomService {
           maxParticipants: input.maxParticipants,
           joinPolicy: input.joinPolicy,
           isLocked: false,
-          status: "active",
+          status: "active" as const,
           startedAt: new Date(),
-        });
+          ...(plan?{expiresAt:new Date(Date.now()+plan.classroomDurationMinutes*60000)}:{}),
+        };
+        if(this.entitlement){
+          const session=await mongoose.startSession();
+          try{await session.withTransaction(async()=>{await this.entitlement.consume(userId,'classrooms',session);classroom=(await ClassroomModel.create([data],{session}))[0];});}finally{await session.endSession();}
+        }else classroom=await this.repo.createClassroom(data);
         break;
       } catch (error) {
         if ((error as { code?: number })?.code !== 11000 || attempt === 4) throw error;
@@ -65,11 +76,12 @@ export class ClassroomService implements IClassroomService {
     if (!classroom) throw new HttpError(404, "Classroom code was not found");
     return withClassroomLock(classroom.id, async () => {
       const current = await this.requireClassroom(classroom.id);
-      if (current.status === "ended") throw new HttpError(410, "This classroom has ended");
+      if (current.status === "ended" || Boolean(current.expiresAt && current.expiresAt.getTime()<=Date.now())) throw new HttpError(410, "This classroom has ended");
       if (current.ownerId.toString() === userId) throw new HttpError(409, "You are the teacher of this classroom");
       const existing = await this.repo.findParticipant(current.id, userId);
       if (existing?.status === "removed") throw new HttpError(403, "You were removed from this classroom");
       if (existing?.status === "accepted") return { status: "accepted", ...(await this.get(current.id, userId)) };
+      if(this.entitlement && current.maxParticipants>(await this.entitlement.current(String(current.ownerId))).plan.studentsPerClassroom)throw new HttpError(403,"The teacher must reduce classroom capacity to match their plan");
       if (isClassroomInExam(current)) throw new HttpError(403, "Joining is closed for the classroom exam");
       if (existing?.status === "pending") return { status: "pending", classroom: current };
       if (current.isLocked) throw new HttpError(403, "The teacher has locked classroom joining");
@@ -100,13 +112,14 @@ export class ClassroomService implements IClassroomService {
     await this.requireTeacher(classroomId, actorId);
     return withClassroomLock(classroomId, async () => {
       const classroom = await this.requireTeacher(classroomId, actorId);
-      if (classroom.status !== "active") throw new HttpError(409, "Ended classrooms cannot be changed");
+      if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot be changed");
       if (targetUserId === actorId) throw new HttpError(400, "The teacher cannot manage their own membership");
       const participant = await this.repo.findParticipant(classroomId, targetUserId);
       if (!participant || participant.role !== "student") throw new HttpError(404, "Student not found in this classroom");
       if (action === "approve") {
         if (isClassroomInExam(classroom)) throw new HttpError(409, "Joining is closed for the classroom exam");
         if (participant.status !== "pending") throw new HttpError(409, "Only pending requests can be approved");
+        if(this.entitlement && classroom.maxParticipants>(await this.entitlement.current(actorId)).plan.studentsPerClassroom)throw new HttpError(403,'Student capacity exceeds your plan');
         if (await this.repo.countAcceptedStudents(classroomId) >= classroom.maxParticipants) throw new HttpError(409, "This classroom has reached its participant limit");
       }
       if (action === "reject" && participant.status !== "pending") throw new HttpError(409, "Only pending requests can be rejected");
@@ -132,8 +145,9 @@ export class ClassroomService implements IClassroomService {
     await this.requireTeacher(classroomId, userId);
     return withClassroomLock(classroomId, async () => {
       const classroom = await this.requireTeacher(classroomId, userId);
-      if (classroom.status !== "active") throw new HttpError(409, "Ended classrooms cannot be changed");
+      if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot be changed");
       if (isClassroomInExam(classroom)) throw new HttpError(409, "Classroom settings are locked for the exam");
+      if(this.entitlement && settings.maxParticipants!==undefined && settings.maxParticipants>(await this.entitlement.current(userId)).plan.studentsPerClassroom)throw new HttpError(403,'Student capacity exceeds your plan');
       if (settings.maxParticipants !== undefined && settings.maxParticipants < await this.repo.countAcceptedStudents(classroomId)) {
         throw new HttpError(409, "Maximum participants cannot be lower than the current accepted student count");
       }

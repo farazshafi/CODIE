@@ -6,6 +6,7 @@ import { ClassroomMediaService } from "./ClassroomMediaService";
 import { withClassroomLock } from "./classroomLock";
 import { HttpError } from "../utils/HttpError";
 import { isClassroomInExam } from "../models/ClassroomModel";
+import { classroomMediaPermissions, ClassroomMediaSource } from "./classroomMediaPermissions";
 
 export const classroomInitialCode: Record<string, string> = {
   javascript: 'console.log("Hello, World!");\n',
@@ -34,6 +35,7 @@ export class ClassroomWorkspaceService {
     private readonly documents: CollaborationDocumentManager,
     private readonly publisher: SocketEventPublisher,
     private readonly media?: ClassroomMediaService,
+    private readonly lock = withClassroomLock,
   ) { }
 
   async initialize(classroomId: string) {
@@ -58,7 +60,8 @@ export class ClassroomWorkspaceService {
       workspace,
       permission: isTeacher ? "teacher" : participant?.workspacePermission || "viewer",
       classroomStatus: classroom.status,
-      canPublishMedia: isTeacher || Boolean(participant?.canPublishMedia),
+      mediaPermissions: classroomMediaPermissions(isTeacher ? null : participant),
+      canPublishMedia: isTeacher || Object.values(classroomMediaPermissions(participant)).some(Boolean),
       allowStudentMessages: classroom.allowStudentMessages,
     };
   }
@@ -73,7 +76,7 @@ export class ClassroomWorkspaceService {
 
   async canEdit(classroomId: string, userId: string) {
     const classroom = await this.classrooms.findById(classroomId);
-    if (!classroom || classroom.status !== "active" || isClassroomInExam(classroom)) return false;
+    if (!classroom || (classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now())) || isClassroomInExam(classroom)) return false;
     if (classroom.ownerId.toString() === userId) return true;
     const participant = await this.workspaces.getParticipant(classroomId, userId);
     return participant?.workspacePermission === "editor";
@@ -93,7 +96,7 @@ export class ClassroomWorkspaceService {
   async savePractice(classroomId: string, userId: string, code: string) {
     if (Buffer.byteLength(code, "utf8") > 48 * 1024) throw new HttpError(413, "Practice code is too large to save");
     const { classroom } = await this.requirePracticeOwner(classroomId, userId);
-    if (classroom.status !== "active") throw new HttpError(409, "Ended classrooms have read-only practice workspaces");
+    if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms have read-only practice workspaces");
     const state = await this.getPractice(classroomId, userId);
     if (state.classroomStatus !== "active") throw new HttpError(409, "Ended classrooms have read-only practice workspaces");
     await this.documents.replaceClassroomCode(state.workspace.documentId, code);
@@ -118,7 +121,7 @@ export class ClassroomWorkspaceService {
 
   async setPermission(classroomId: string, actorId: string, userId: string, permission: "editor" | "viewer") {
     const classroom = await this.requireTeacher(classroomId, actorId);
-    if (classroom.status !== "active") throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
+    if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
     const participant = await this.workspaces.setParticipantPermission(classroomId, userId, permission);
     if (!participant) throw new HttpError(404, "Accepted student not found in this classroom");
     const payload = { classroomId, userId, permission };
@@ -129,7 +132,7 @@ export class ClassroomWorkspaceService {
 
   async setManyPermissions(classroomId: string, actorId: string, userIds: string[], permission: "editor" | "viewer") {
     const classroom = await this.requireTeacher(classroomId, actorId);
-    if (classroom.status !== "active") throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
+    if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
     const ids = [...new Set(userIds)];
     if (!ids.length) throw new HttpError(400, "Select at least one student");
     const participants = await this.workspaces.listAcceptedParticipants(classroomId);
@@ -143,7 +146,7 @@ export class ClassroomWorkspaceService {
 
   async resetPermissions(classroomId: string, actorId: string) {
     const classroom = await this.requireTeacher(classroomId, actorId);
-    if (classroom.status !== "active") throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
+    if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
     await this.workspaces.resetPermissions(classroomId);
     this.publisher.publishClassroomEvent(classroomId, "classroom:permission:updated", { classroomId, permission: "viewer", reset: true });
     const students = await this.workspaces.listAcceptedParticipants(classroomId);
@@ -159,19 +162,22 @@ export class ClassroomWorkspaceService {
     return Boolean(classroom && classroom.ownerId.toString() === userId);
   }
 
-  async setMediaPermission(classroomId: string, actorId: string, userId: string, canPublishMedia: boolean) {
+  async setMediaPermission(classroomId: string, actorId: string, userId: string, source: ClassroomMediaSource, allowed: boolean) {
     await this.requireTeacher(classroomId, actorId);
-    return withClassroomLock(classroomId, async () => {
+    return this.lock(classroomId, async () => {
       const classroom = await this.requireTeacher(classroomId, actorId);
-      if (classroom.status !== "active") throw new HttpError(409, "Ended classrooms cannot change media permissions");
+      if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot change media permissions");
       const existing = await this.workspaces.getParticipant(classroomId, userId);
       if (existing?.role !== "student") throw new HttpError(404, "Accepted student not found in this classroom");
-      if (!canPublishMedia && existing.canPublishMedia) await this.media?.setPublishing(classroomId, userId, false);
-      const participant = await this.workspaces.setMediaPermission(classroomId, userId, canPublishMedia);
-      if (canPublishMedia) await this.media?.setPublishing(classroomId, userId, true);
-      const payload = { classroomId, userId, canPublishMedia };
+      const permissions = { ...classroomMediaPermissions(existing), [source]: allowed };
+      // Apply a block before persisting it; provider failures must not report success.
+      if (!allowed) await this.media?.setPermissions(classroomId, userId, permissions);
+      const participant = await this.workspaces.setMediaPermission(classroomId, userId, permissions);
+      if (!participant) throw new HttpError(404, "Accepted student not found in this classroom");
+      const payload = { classroomId, userId, mediaPermissions: permissions, canPublishMedia: Object.values(permissions).some(Boolean) };
       this.publisher.publishClassroomEvent(classroomId, "classroom:media-permission:updated", payload);
       this.publisher.publishUserEvent(userId, "classroom:media-permission:updated", payload);
+      if (allowed) await this.media?.setPermissions(classroomId, userId, permissions);
       return participant;
     });
   }

@@ -32,7 +32,6 @@ import Contributers from "./Contributers";
 import CollaborationSection from "./CollaborationSection";
 import AudioHuddleControl from "./AudioHuddleControl";
 import { useEditorStore } from "@/stores/editorStore";
-import { getUserSubscriptionApi } from "@/apis/userSubscriptionApi";
 import {
     Dialog,
     DialogContent,
@@ -72,18 +71,6 @@ const Header = ({
 
     const { fontSize, setFontSize, theme, setTheme } = useCodeEditorStore()
 
-    const { mutate: getUserSubscription } = useMutationHook(getUserSubscriptionApi, {
-        onSuccess(data) {
-            setChatSupport({
-                text: data.data.text,
-                voice: data.data.voice
-            })
-        },
-        onError(error) {
-            console.log("server error", error)
-        },
-    })
-
     const setFontChange = React.useCallback((newSize: number[]) => {
         const size = Math.min(Math.max(newSize[0], 12), 24);
         setFontSize(size);
@@ -100,7 +87,7 @@ const Header = ({
 
     useEffect(() => {
         if (ownerId) {
-            getUserSubscription(ownerId);
+            setChatSupport({text:true,voice:true});
         }
     }, [ownerId]);
 

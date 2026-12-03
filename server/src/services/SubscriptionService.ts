@@ -1,3 +1,5 @@
+import UserSubscription from '../models/UserSubscriptionModel';
+import {BillingOrder} from '../models/BillingOrderModel';
 import { ISubscription, ISubscriptionBase } from "../models/SubscriptionModel";
 import { ISubscriptionRepository } from "../repositories/interface/ISubscriptionRepository";
 import { HttpError } from "../utils/HttpError";
@@ -11,6 +13,7 @@ export class SubscriptionService implements ISubscriptionService {
     ) { }
 
     async createSubscription(data: CreateSubscriptionInput): Promise<ISubscription> {
+        if(data.name==='Free' && data.pricePerMonth!==0)throw new HttpError(400,'Free plan must cost zero');
         try {
             const subscriptionExists = await this._subscriptionRepository.findOne({ name: data.name });
             if (subscriptionExists) {
@@ -31,9 +34,12 @@ export class SubscriptionService implements ISubscriptionService {
 
     async deleteSubscription(id: string): Promise<void> {
         try {
+            const plan=await this._subscriptionRepository.findById(id);
+            if(plan?.name==='Free'||await UserSubscription.exists({$or:[{planId:id},{nextPlan:id}]})||await BillingOrder.exists({planId:id}))throw new HttpError(409,'This plan is in use. Hide it instead.');
             await this._subscriptionRepository.delete(id)
         } catch (error) {
             console.log(error)
+            if(error instanceof HttpError)throw error;
             throw new HttpError(500, "Error while deleting subscription")
         }
     }
@@ -49,12 +55,15 @@ export class SubscriptionService implements ISubscriptionService {
 
 
     async updateSubscription(id: string, data: UpdateSubscriptionInput): Promise<ISubscription> {
+        if(id && data.name==='Free' && data.pricePerMonth && data.pricePerMonth>0)throw new HttpError(400,'Free plan must cost zero');
         try {
             const existing = await this._subscriptionRepository.findById(id);
             if (!existing) {
                 throw new HttpError(404, "Subscription not found");
             }
 
+            if((data.name||existing.name)==='Free' && (data.pricePerMonth??existing.pricePerMonth)!==0)throw new HttpError(400,'Free plan must cost zero');
+            if(existing.name==='Free'&&data.name&&data.name!=='Free')throw new HttpError(400,'The Free plan cannot be renamed');
             if (data.name && data.name !== existing.name) {
                 const nameExists = await this._subscriptionRepository.findOne({ name: data.name });
                 if (nameExists) {

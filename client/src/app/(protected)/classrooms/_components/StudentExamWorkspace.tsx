@@ -1,5 +1,8 @@
 "use client";
 
+import ClassroomConfirmation from "./ClassroomConfirmation";
+import ExamResizeHandle from "./ExamResizeHandle";
+import type { CSSProperties } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Editor from "@monaco-editor/react";
 import { useQuery } from "@tanstack/react-query";
@@ -7,7 +10,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Code2, Loader2, Play
 import { useSocket } from "@/context/SocketContext";
 import API from "@/lib/axiosInstance";
 import { Button } from "@/components/ui/button";
-import { ExamQuestion, ExamSnapshot, examValue } from "@/apis/classroomExamApi";
+import { ExamQuestion, ExamSnapshot, examValue, examInputs } from "@/apis/classroomExamApi";
 import { toast } from "sonner";
 import { TestResult, Evaluation, base, message, useExamMedia, useExamUpdates, TestResults, ExamTimer, examPrimaryButton } from "./ExamMonitoringShared";
 import ExamResults, { editorLanguage, EvaluationDetails, ResultBadge } from "./ExamResults";
@@ -23,10 +26,13 @@ export default function StudentExamWorkspace({ id, userId, snapshot }: { id: str
   const [runs, setRuns] = useState<Record<number, Run>>({});
   const [running, setRunning] = useState<number | null>(null);
   const [status, setStatus] = useState("Saved");
+  const [confirmFinish,setConfirmFinish]=useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [tab, setTab] = useState("Public test cases");
   const [mobilePanel, setMobilePanel] = useState<"problem" | "code">("code");
   const [testsOpen, setTestsOpen] = useState(true);
+  const [problemWidth, setProblemWidth] = useState(40);
+  const [consoleHeight, setConsoleHeight] = useState(36);
   const [now, setNow] = useState(Date.now);
   const revision = useRef<number | null>(null);
   const pending = useRef(new Map<number, string>());
@@ -147,14 +153,15 @@ export default function StudentExamWorkspace({ id, userId, snapshot }: { id: str
     finally { await state.refetch(); setSubmitting(false); }
   };
   const finishExam = async () => {
-    if (!window.confirm("Finish exam and permanently submit all saved answers?")) return;
+    if(busy)return;
     setSubmitting(true);
-    try { await saveAll(); await API.post(base(id) + "/submit"); stop(); await state.refetch(); }
+    try { await saveAll(); await API.post(base(id) + "/submit"); setConfirmFinish(false); stop(); await state.refetch(); }
     catch (error) { toast.error(message(error)); await state.refetch(); }
     finally { setSubmitting(false); }
   };
 
   return <section className="mx-auto flex h-full min-h-[420px] w-full max-w-[1800px] flex-col overflow-hidden rounded-xl border border-white/10 bg-[#1c1e22]" aria-label="Student exam workspace">
+    <ClassroomConfirmation open={confirmFinish} onClose={()=>setConfirmFinish(false)} onConfirm={()=>void finishExam()} pending={submitting} pendingLabel="Submitting answers..." title="Finish your exam?" description="Your latest answers will be saved and submitted. You will not be able to edit them after finishing. Your results will appear as evaluation completes." confirmLabel="Finish and submit" cancelLabel="Continue exam"/>
     <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
       <div className="min-w-0">
         <p className="mb-1 flex items-center gap-2 text-xs text-emerald-300"><Code2 className="size-4"/>Exam workspace</p>
@@ -163,7 +170,7 @@ export default function StudentExamWorkspace({ id, userId, snapshot }: { id: str
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <div className="rounded-lg border border-white/10 px-3 py-2 text-sm text-emerald-300"><ExamTimer endsAt={data.endsAt ?? snapshot.endsAt} serverTime={data.serverTime}/></div>
-        <Button disabled={busy} variant="outline" onClick={() => void finishExam()}>Finish Exam</Button>
+        <Button disabled={busy} variant="outline" onClick={() => setConfirmFinish(true)}>Finish Exam</Button>
       </div>
     </header>
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2">
@@ -175,25 +182,25 @@ export default function StudentExamWorkspace({ id, userId, snapshot }: { id: str
     <nav aria-label="Workspace view" className="flex shrink-0 border-b border-white/10 md:hidden">
       {(["problem", "code"] as const).map(panel => <button key={panel} onClick={() => setMobilePanel(panel)} aria-pressed={mobilePanel === panel} className={"flex-1 border-b-2 px-4 py-2.5 text-sm font-medium " + (mobilePanel === panel ? "border-emerald-400 text-emerald-300" : "border-transparent text-slate-400")}>{panel === "problem" ? "Problem" : "Code"}</button>)}
     </nav>
-    <div data-testid="exam-split-layout" className="grid min-h-0 min-w-0 flex-1 grid-cols-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+    <div data-testid="exam-split-layout" style={{"--problem-width":problemWidth+"%","--console-height":consoleHeight+"%"} as CSSProperties} className="grid min-h-0 min-w-0 flex-1 grid-cols-1 md:grid-cols-[minmax(0,var(--problem-width))_10px_minmax(0,1fr)]">
       <article data-testid="exam-problem-pane" className={(mobilePanel === "problem" ? "block" : "hidden") + " min-h-0 min-w-0 space-y-6 overflow-y-auto overscroll-contain p-5 md:block md:border-r md:border-white/10 lg:p-6"}>
         <div>
           <div className="mb-3 flex flex-wrap items-center gap-3"><h3 className="text-xl font-semibold">Question {index + 1}</h3><ResultBadge outcome={evaluation?.stale?"Draft · not submitted":evaluation?.outcome || "Not attempted"}/></div>
           <span className="text-xs text-slate-500">{question.language} · {question.evaluation === "manual" ? "Teacher review" : question.evaluation === "combined" ? "Tests and teacher review" : "Automatic evaluation"}</span>
         </div>
         <div><h4 className="mb-3 text-sm font-medium text-slate-200">Problem description</h4><p className="whitespace-pre-wrap break-words text-sm leading-7 text-slate-300">{question.instructions}</p></div>
-        <div><h4 className="mb-3 text-sm font-medium">Constraints</h4><p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-400">{question.constraints || "Refer to the problem description for input limits."}</p></div>
         <div className="space-y-3">
           <h4 className="text-sm font-medium">Problem examples</h4>
           {!question.examples.length && <p className="text-xs text-slate-500">No examples provided.</p>}
           {question.examples.map((example, i) => <section key={i} className="space-y-3 rounded-lg border border-white/10 bg-black/10 p-4 text-xs">
             <p className="font-medium text-slate-300">Example {i + 1}</p>
-            {[[example.arguments?"Arguments":"Input (historical)", example.arguments?examValue(example.arguments):example.input], ["Expected return", examValue(example.expectedOutput)]].map(([label, value]) => <div key={label}><p className="mb-1 text-slate-500">{label}</p><pre className="overflow-auto whitespace-pre-wrap break-words font-mono text-slate-200">{value || "(empty)"}</pre></div>)}
+            {[[example.arguments?"Input":"Input (historical)", example.arguments?examInputs(example.arguments):example.input], ["Expected return", examValue(example.expectedOutput)]].map(([label, value]) => <div key={label}><p className="mb-1 text-slate-500">{label}</p><pre className="overflow-auto whitespace-pre-wrap break-words font-mono text-slate-200">{value || "(empty)"}</pre></div>)}
             {example.explanation && <p className="whitespace-pre-wrap break-words leading-6 text-slate-400">{example.explanation}</p>}
           </section>)}
         </div>
         <div className="flex gap-2"><Button size="sm" variant="outline" disabled={!index} onClick={() => select(index - 1)}><ChevronLeft className="size-4"/>Previous</Button><Button size="sm" variant="outline" disabled={index === data.questions.length - 1} onClick={() => select(index + 1)}>Next<ChevronRight className="size-4"/></Button></div>
       </article>
+      <ExamResizeHandle axis="horizontal" label="Resize problem and code panels" value={problemWidth} min={20} max={65} onChange={setProblemWidth} className="hidden md:flex"/>
       <div data-testid="exam-code-pane" className={(mobilePanel === "code" ? "flex" : "hidden") + " min-h-0 min-w-0 flex-col md:flex"}>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
           <div><p className="text-xs font-medium text-slate-200">{locked ? "Submitted · Read only" : "Solution editor"}</p><p className="mt-1 text-[11px] text-slate-500">{question.language}</p></div>
@@ -202,10 +209,11 @@ export default function StudentExamWorkspace({ id, userId, snapshot }: { id: str
             <Button className={examPrimaryButton} size="sm" disabled={busy || locked} onClick={() => void submitSolution()}><Send className="size-3.5"/>{submitting ? "Submitting…" : evaluation?.submissionId ? "Resubmit Solution" : "Submit Solution"}</Button>
           </div>
         </div>
-        <div data-testid="exam-editor" className="relative min-h-[180px] min-w-0 flex-1">
+        <div data-testid="exam-editor" className="relative min-h-[80px] min-w-0 flex-1">
           <Editor height="100%" theme="vs-dark" path={id + "/" + userId + "/" + index} language={editorLanguage(question.language)} value={code} options={{ readOnly: busy || locked, occurrencesHighlight: "off", minimap: { enabled: false }, fontSize: 14, padding: { top: 18 }, scrollBeyondLastLine: false, automaticLayout: true }} onMount={editor=>{activeEditor.current=editor;}} onChange={v => { if(activeEditor.current?.getModel()?.uri.path.endsWith(id + "/" + userId + "/" + index)) change(v ?? ""); }} loading={<p className="p-5 text-sm text-slate-500">Loading code editor…</p>}/>
         </div>
-        <section aria-label="Test console" className={"flex min-h-0 shrink-0 flex-col border-t border-white/10 " + (testsOpen ? "h-[32%] min-h-[140px] max-h-[260px]" : "")}>
+        {testsOpen && <ExamResizeHandle axis="vertical" label="Resize editor and test console" value={consoleHeight} min={15} max={70} onChange={setConsoleHeight} className="flex h-2.5"/>}
+        <section aria-label="Test console" style={testsOpen ? {height:"var(--console-height)",maxHeight:"calc(100% - 150px)"} : undefined} className={"flex min-h-0 shrink-0 flex-col border-t border-white/10 " + (testsOpen ? "min-h-[90px]" : "")}>
           <div className="flex min-w-0 shrink-0 items-center border-b border-white/10">
             <nav aria-label="Test panels" className="flex min-w-0 flex-1 overflow-x-auto">
               {["Public test cases", "Execution results", "Evaluation"].map(label => <button key={label} onClick={() => { setTab(label); setTestsOpen(true); }} aria-pressed={tab === label} className={"shrink-0 border-b-2 px-3 py-2.5 text-xs " + (tab === label ? "border-emerald-400 text-emerald-300" : "border-transparent text-slate-500")}>{label}</button>)}

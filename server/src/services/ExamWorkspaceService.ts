@@ -16,6 +16,7 @@ import { withClassroomLock } from './classroomLock';
 import { HttpError } from '../utils/HttpError';
 import { logger } from '../utils/logger';
 import { ExamDraft } from '../validation/classroomExamValidation';
+import { countSolutionSubmissions } from './examSubmissionCounts';
 const room=(id:string,user:string)=>`exam-${id}-${user}`;
 export const examGrants=(teacher:boolean):MediaGrants=>({canSubscribe:teacher,canPublish:!teacher,canPublishSources:teacher?[]:['camera','screen_share'],canPublishData:false,canUpdateOwnMetadata:false});
 export class ExamWorkspaceService {
@@ -25,6 +26,7 @@ export class ExamWorkspaceService {
   private recoveryTimer?: ReturnType<typeof setInterval>;
   private recoveryRunning?: Promise<void>;
   private stopping=false;
+  private submissionCountCache = new Map<string, Promise<Map<number, number>>>();
   private mediaCache=new Map<string,{at:number;value:Promise<{camera:boolean;screen:boolean}>}>();
   private executor: ExamFunctionExecutionService;
   constructor(private media:LiveKitMediaService, piston:PistonExecutionService, private lock=withClassroomLock, private publisher?:SocketEventPublisher, private live=new ExamLiveRepository(), private presence=new ClassroomPresenceRepository()) {this.executor=new ExamFunctionExecutionService(piston);}
@@ -35,7 +37,7 @@ export class ExamWorkspaceService {
     if(teacher?!owner:owner||!await Participant.exists({classroomId:id,userId:actor,role:'student',status:'accepted'}))throw new HttpError(403,'Exam access denied');
     return classroom;
   }
-  private active(classroom:{status:string;examEndsAt?:Date}) {if(classroom.status!=='active'||classroom.examEndsAt&&classroom.examEndsAt.getTime()<=Date.now())throw new HttpError(409,'Exam has ended');}
+  private active(classroom:{status:string;examEndsAt?:Date;expiresAt?:Date}) {if(classroom.status!=='active'||classroom.expiresAt&&classroom.expiresAt.getTime()<=Date.now()||classroom.examEndsAt&&classroom.examEndsAt.getTime()<=Date.now())throw new HttpError(409,'Exam has ended');}
   private async attempt(classroomId:string,userId:string) {
     return await ExamAttempt.findOne({classroomId,userId}) || ExamAttempt.findOneAndUpdate({classroomId,userId},{$setOnInsert:{classroomId,userId}},{upsert:true,new:true});
   }
@@ -80,31 +82,46 @@ export class ExamWorkspaceService {
     await ExamAttempt.updateOne({_id:attempt.id,submittedAt:null,initialized:{$ne:true}},{$set:fields});
     return (await ExamAttempt.findById(attempt.id))!;
   }
-  private results(attempt:ExamAttemptData|null,paper:ExamDraft) {
+  private async submissionCounts(attempt?: (ExamAttemptData & {id?: string}) | null) {
+    const revisions = [...(attempt?.submissionRevisions || [])];
+    const submitted = [...(attempt?.evaluations || [])].filter(([, result]) => result.submissionId).map(([index, result]) => [index, result.submissionId]);
+    if (!attempt?.id || !revisions.length && !submitted.length) return new Map<number, number>();
+    const key = JSON.stringify([attempt.id, revisions, submitted]);
+    let counts = this.submissionCountCache.get(key);
+    if (!counts) {
+      counts = ExamSubmission.find({attemptId: attempt.id}).select('index revision codeHash isRetry').lean().then(countSolutionSubmissions);
+      this.submissionCountCache.set(key, counts);
+      if (this.submissionCountCache.size > 1000) this.submissionCountCache.delete(this.submissionCountCache.keys().next().value!);
+      void counts.catch(() => this.submissionCountCache.delete(key));
+    }
+    return counts;
+  }
+  private results(attempt:ExamAttemptData|null,paper:ExamDraft,counts=new Map<number, number>()) {
     return paper.questions.map((question,index)=>{
       const saved=attempt?.evaluations?.get(String(index)),draft=attempt?.answers?.get(String(index))??question.starterCode;
       const stored=(saved as unknown as {toObject?:()=>ExamEvaluation})?.toObject?.()||saved;
       const result:ExamEvaluation={...stored,outcome:saved?.outcome||(attempt?.submittedAt&&attempted(draft,question.starterCode)?'Pending evaluation':'Not attempted'),code:saved?.code??(attempt?.submittedAt?draft:undefined),tests:saved?.tests||[]};
       if(!saved&&attempt?.submittedAt&&attempted(draft,question.starterCode))result.processing='Queued';
-      return {...result,evaluation:question.evaluation,stale:Boolean(result.codeHash&&result.codeHash!==codeHash(draft)),legacy:result.legacy||Boolean(question.evaluation!=='manual'&&question.evaluationVersion!=='function-v1')};
+      return {...result,submissionCount:counts.get(index) ?? (result.outcome === 'Not attempted' ? 0 : undefined),evaluation:question.evaluation,stale:Boolean(result.codeHash&&result.codeHash!==codeHash(draft)),legacy:result.legacy||Boolean(question.evaluation!=='manual'&&question.evaluationVersion!=='function-v1')};
     });
   }
   async state(id:string,actor:string) {
     let classroom=await this.access(id,actor);
     if(!classroom.examFinalized&&(classroom.status!=='active'||classroom.examEndsAt&&classroom.examEndsAt.getTime()<=Date.now())){await this.reconcile(id);classroom=await this.access(id,actor);}
     let attempt=await this.attempt(id,actor);
+    const counts = await this.submissionCounts(attempt);
     for(const [index,run] of attempt.runs||[])if(run.state==='running'&&Date.now()-+new Date(run.updatedAt)>180000){
       run.state='infrastructure-error';run.error='The previous run was interrupted. Run your code again.';
       await ExamAttempt.updateOne({_id:attempt.id,['runs.'+index+'.id']:run.id},{$set:{['runs.'+index]:run}});
     }
     const timing={startedAt:classroom.examStartedAt,endsAt:classroom.examEndsAt||null,serverTime:new Date(),submittedAt:attempt.submittedAt,timeTakenMs:attempt.submittedAt&&classroom.examStartedAt?Math.max(0,+attempt.submittedAt-+classroom.examStartedAt):undefined};
-    const questions=classroom.examDraft!.questions.map(({instructions,constraints,language,starterCode,examples,publicTests,evaluation,functionSignature,evaluationVersion})=>({instructions,constraints,language,starterCode,examples,publicTests,evaluation,functionSignature,evaluationVersion}));
-    if(attempt.submittedAt)return {...timing,questions,answers:Object.fromEntries(attempt.answers),revision:attempt.revision,results:this.results(attempt,classroom.examDraft!),runs:Object.fromEntries(attempt.runs||[])};
+    const questions=classroom.examDraft!.questions.map(({instructions,language,starterCode,examples,publicTests,evaluation,functionSignature,evaluationVersion})=>({instructions,language,starterCode,examples,publicTests,evaluation,functionSignature,evaluationVersion}));
+    if(attempt.submittedAt)return {...timing,questions,answers:Object.fromEntries(attempt.answers),revision:attempt.revision,results:this.results(attempt,classroom.examDraft!,counts),runs:Object.fromEntries(attempt.runs||[])};
     this.active(classroom);
     const media=await this.tracks(id,actor);await this.recordMedia(id,actor,String(classroom.ownerId),attempt,media);
-    if(!media.camera||!media.screen)return {...timing,media,questions:undefined,answers:undefined,revision:attempt.revision,results:this.results(attempt,classroom.examDraft!),runs:{}};
+    if(!media.camera||!media.screen)return {...timing,media,questions:undefined,answers:undefined,revision:attempt.revision,results:this.results(attempt,classroom.examDraft!,counts),runs:{}};
     attempt=await this.initialize(attempt,classroom.examDraft!);
-    return {...timing,media,questions,answers:Object.fromEntries(attempt.answers),revision:attempt.revision,results:this.results(attempt,classroom.examDraft!),runs:Object.fromEntries(attempt.runs||[])};
+    return {...timing,media,questions,answers:Object.fromEntries(attempt.answers),revision:attempt.revision,results:this.results(attempt,classroom.examDraft!,counts),runs:Object.fromEntries(attempt.runs||[])};
   }
   async answer(id:string,actor:string,index:number,code:string,revision:number) {
     return this.lock(id,async()=>{
@@ -174,7 +191,7 @@ export class ExamWorkspaceService {
     }
     const counter=await ExamAttempt.findOneAndUpdate({_id:attempt.id},{$inc:{['submissionRevisions.'+index]:1,revision:1}},{new:true});
     const revision=counter!.submissionRevisions!.get(key)!;
-    const submission=await ExamSubmission.create({classroomId:classroom.id,userId:attempt.userId,attemptId:attempt.id,index,revision,answerRevision:attempt.answerRevisions?.get(key)||0,code,codeHash:hash,submittedAt:new Date(),state:'queued'});
+    const submission=await ExamSubmission.create({classroomId:classroom.id,userId:attempt.userId,attemptId:attempt.id,index,revision,answerRevision:attempt.answerRevisions?.get(key)||0,code,codeHash:hash,isRetry:force,submittedAt:new Date(),state:'queued'});
     const result:ExamEvaluation={outcome:'Pending evaluation',processing:'Queued',code,codeHash:hash,submissionId:submission.id,submissionRevision:revision,answerRevision:submission.answerRevision,submittedAt:submission.submittedAt,tests:[]};
     await ExamSubmission.updateOne({_id:submission.id},{$set:{result}});
     await ExamAttempt.updateOne({_id:attempt.id},{$set:{['evaluations.'+index]:result,graded:false}});
@@ -366,13 +383,14 @@ export class ExamWorkspaceService {
     return Promise.all(roster.map(async participant=>{
       const user=participant.userId as unknown as {_id:unknown;name:string;email?:string;avatarUrl?:string};
       const userId=String(user._id),attempt=attempts.find(a=>a.userId===userId);
+      const counts = await this.submissionCounts(attempt);
       const media=attempt && !attempt.submittedAt && classroom.status==="active" ? await this.tracks(id,userId) : {camera:false,screen:false};
       const events = attempt && !attempt.submittedAt && classroom.status === "active"
         ? await this.recordMedia(id, userId, actor, attempt, media) : attempt?.mediaEvents || [];
       const live=attempt?.submittedAt || classroom.status !== "active" ? {current:null} : await this.live.get(id,userId);
       return {userId,name:user.name,email:user.email,avatarUrl:user.avatarUrl,isOnline:online.includes(userId),
         media,mediaEvents:events,submittedAt:attempt?.submittedAt,answers:Object.fromEntries(attempt?.answers || []),
-        results:this.results(attempt,classroom.examDraft!),visibility:attempt?.visibility || [],
+        results:this.results(attempt,classroom.examDraft!,counts),visibility:attempt?.visibility || [],
         timeTakenMs: attempt?.submittedAt && classroom.examStartedAt ? Math.max(0, attempt.submittedAt.getTime()-classroom.examStartedAt.getTime()) : undefined,
         currentQuestion:live.current?.index,liveUpdatedAt:live.current?.updatedAt,execution:live.current?.execution,
       };

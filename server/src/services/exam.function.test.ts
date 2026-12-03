@@ -46,3 +46,26 @@ test("publish validation requires supported signatures, typed arguments and retu
   assert.equal(attempted(question.starterCode,question.starterCode),false);
   assert.equal(attempted('function solve(v){return v;}',question.starterCode),true);
 });
+
+
+test("single parameter inputs normalize direct arrays, scalars and nested values without changing stored cases",()=>{
+  const make=(type:FunctionSignature['returnType'],test:object)=>({revision:randomUUID(),title:'Input values',description:'',durationMinutes:null,questions:[{instructions:'Echo input',constraints:'Unused',language:'JavaScript',starterCode:'',evaluationVersion:'function-v1',functionSignature:{name:'solve',parameters:[{name:'value',type}],returnType:type},examples:[test],publicTests:[test],hiddenTests:[test],evaluation:'test-cases'}]});
+  for(const [type,value] of [['array',[1,2,3]],['array',[]],['array',[[1,2],[3,4]]],['object',{nested:[1,2]}],['number',7],['string','hello'],['boolean',false],['null',null],['json',[1]]] as const){
+    const parsed=examStartSchema.parse(make(type,{inputValue:value,expectedOutput:value}));
+    for(const group of ['examples','publicTests','hiddenTests'] as const)assert.deepEqual(parsed.questions[0][group][0].arguments,[value]);
+    assert.equal('constraints' in parsed.questions[0],false);
+    assert.deepEqual(examStartSchema.parse(parsed),parsed);
+  }
+  for(const test of [{arguments:[1,2,3],expectedOutput:[1,2,3]},{arguments:[[1,2,3]],expectedOutput:[1,2,3]}]){
+    const parsed=examStartSchema.parse(make('array',test));assert.deepEqual(parsed.questions[0].publicTests[0].arguments,[[1,2,3]]);
+  }
+  assert.equal(examStartSchema.safeParse(make('array',{inputValue:4,expectedOutput:[]})).success,false);
+  assert.equal(examStartSchema.safeParse(make('number',{inputValue:'4',expectedOutput:4})).success,false);
+  assert.equal(examStartSchema.safeParse(make('array',{inputValue:[1],expectedOutput:4})).success,false);
+});
+
+test("multiple parameters retain their order and types and cannot use a single input value",()=>{
+  const draft={revision:randomUUID(),title:'Sum',description:'',durationMinutes:null,questions:[{instructions:'Add',language:'JavaScript',starterCode:'',evaluationVersion:'function-v1',functionSignature:{name:'add',parameters:[{name:'items',type:'array'},{name:'amount',type:'number'}],returnType:'number'},examples:[],publicTests:[{arguments:[[1,2,3],4],expectedOutput:10}],hiddenTests:[],evaluation:'test-cases'}]};
+  assert.deepEqual(examStartSchema.parse(draft).questions[0].publicTests[0].arguments,[[1,2,3],4]);
+  assert.equal(examStartSchema.safeParse({...draft,questions:[{...draft.questions[0],publicTests:[{inputValue:[1,2,3],expectedOutput:10}]}]}).success,false);
+});

@@ -86,7 +86,7 @@ export default function Home() {
                     {/* Action Buttons */}
                     <div className="flex flex-row justify-center gap-4 sm:gap-6">
                         {
-                            userSubscription && projects.length < userSubscription?.maxPrivateProjects ? (
+                            userSubscription && projects.length < userSubscription?.maxProjects ? (
                                 <CreateProjectModal
                                     refetchProject={fetchProjects}
                                     title="Create a project"

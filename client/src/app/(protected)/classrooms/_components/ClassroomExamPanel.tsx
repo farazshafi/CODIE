@@ -1,5 +1,6 @@
 "use client";
 
+import ClassroomConfirmation from "./ClassroomConfirmation";
 import { CaseEditor, FunctionQuestionFields } from "./FunctionQuestionFields";
 import { ExamMonitor, StudentExam } from "./ExamWorkspace";
 import { examPrimaryButton } from "./ExamMonitoringShared";
@@ -9,7 +10,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  discardClassroomExamApi, DraftQuestion, ExamCase, ExamDraft, ExamLanguage, ExamSnapshot, examLanguages, functionLanguages, functionStarter, examValue,
+  discardClassroomExamApi, DraftQuestion, ExamDraft, ExamLanguage, ExamSnapshot, examLanguages, functionLanguages, functionStarter, examValue, examInputs,
   generateClassroomQuestionsApi, getClassroomExamApi, saveClassroomExamApi, startClassroomExamApi,
 } from "@/apis/classroomExamApi";
 
@@ -31,6 +32,7 @@ function LanguageSelect({ value, onChange, functionOnly=false }: { value: ExamLa
 }
 
 function ExamComposer({ id, initial, language, onChange }: { id: string; initial: ExamDraft; language: ExamLanguage; onChange: () => void }) {
+  const [confirmation,setConfirmation]=useState<"start"|"discard"|null>(null);
   const [draft, setDraft] = useState(initial);
   const [prompt, setPrompt] = useState("");
   const [count, setCount] = useState(1);
@@ -44,12 +46,12 @@ function ExamComposer({ id, initial, language, onChange }: { id: string; initial
   });
   const start = useMutation({
     mutationFn: () => startClassroomExamApi(id, draft),
-    onSuccess: onChange,
+    onSuccess: () => {setConfirmation(null);onChange();},
     onError: (error) => toast.error(examError(error, "Could not start the exam")),
   });
   const discard = useMutation({
     mutationFn: () => discardClassroomExamApi(id, draft.revision),
-    onSuccess: onChange,
+    onSuccess: () => {setConfirmation(null);onChange();},
     onError: (error) => toast.error(examError(error, "Could not cancel exam preparation")),
   });
   const generate = useMutation({
@@ -68,10 +70,11 @@ function ExamComposer({ id, initial, language, onChange }: { id: string; initial
     if (busy) return;
     const startExam = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "start";
     if (!startExam) { save.mutate(); return; }
-    if (window.confirm("Publish these questions and start the exam? Teaching and practice will stay closed for this classroom.")) start.mutate();
+    setConfirmation("start");
   };
 
   return <form onSubmit={submit} className="mx-auto w-full max-w-4xl space-y-5">
+    <ClassroomConfirmation open={confirmation!==null} onClose={()=>setConfirmation(null)} onConfirm={()=>{if(!busy){if(confirmation==="start")start.mutate();else if(confirmation==="discard")discard.mutate();}}} title={confirmation==="start"?"Start this exam?":"Discard exam preparation?"} description={confirmation==="start"?"Publish these questions and begin the exam for all students. Teaching and practice will stay closed for this classroom once the exam starts.":"The prepared exam questions will be discarded and the classroom will reopen. This cannot be undone."} confirmLabel={confirmation==="start"?"Start exam":"Discard preparation"} cancelLabel={confirmation==="start"?"Keep preparing":"Keep preparation"} pending={start.isPending||discard.isPending} pendingLabel={confirmation==="start"?"Starting exam...":"Discarding..."} destructive={confirmation==="discard"}/>
     <header>
       <h2 className="text-xl font-semibold">Prepare exam</h2>
       <p className="mt-1 text-sm text-gray-400">Students can continue learning, practicing, and chatting until you start the exam.</p>
@@ -101,20 +104,19 @@ function ExamComposer({ id, initial, language, onChange }: { id: string; initial
       {draft.questions.map((question, index) => <section key={index} className="space-y-4 rounded-lg border border-white/15 bg-white/[0.02] p-4">
         <div className="flex items-center justify-between gap-2"><h4 className="font-medium">Question {index + 1}</h4><Button type="button" size="sm" variant="ghost" className="text-red-300" onClick={() => setDraft({ ...draft, questions: draft.questions.filter((_, position) => position !== index) })}>Remove question</Button></div>
         <label className={label}>Instructions<textarea aria-label="Instructions" required rows={4} maxLength={8000} className={field} value={question.instructions} onChange={(event) => updateQuestion(index, { instructions: event.target.value })} /></label>
-        <label className={label}>Constraints<textarea aria-label="Constraints" rows={2} maxLength={4000} className={field} value={question.constraints || ""} onChange={(event) => updateQuestion(index, { constraints: event.target.value })} /></label>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className={label}>Language<LanguageSelect functionOnly={question.evaluation!=="manual"} value={question.language} onChange={(value) => updateQuestion(index, { language: value, ...(question.functionSignature?{starterCode:functionStarter(value,question.functionSignature)}:{}) })} /></label>
           <label className={label}>Evaluation method<select aria-label="Evaluation method" className={field} value={question.evaluation} onChange={(event) => { const evaluation=event.target.value as DraftQuestion['evaluation'];const functionSignature=question.functionSignature||{name:'solve',parameters:[],returnType:'json' as const};const language=functionLanguages.includes(question.language as typeof functionLanguages[number])?question.language:'JavaScript';updateQuestion(index,{evaluation,...(evaluation!=='manual'?{language,functionSignature,evaluationVersion:'function-v1',starterCode:question.starterCode||functionStarter(language,functionSignature)}:{})}); }}><option value="manual">Manual review</option><option value="test-cases">Automatic tests</option><option value="combined">Tests and teacher review</option></select></label>
         </div>
         {question.evaluation!=="manual"&&<FunctionQuestionFields question={question} onChange={values=>updateQuestion(index,values)}/>}
         <label className={label}>Starter code<textarea aria-label="Starter code" rows={4} maxLength={12000} spellCheck={false} className={`${field} font-mono`} value={question.starterCode} onChange={(event) => updateQuestion(index, { starterCode: event.target.value })} /></label>
-        <CaseEditor title="Examples" examples cases={question.examples} onChange={(examples) => updateQuestion(index, { examples })} />
-        <CaseEditor title="Public test cases" cases={question.publicTests} onChange={(publicTests) => updateQuestion(index, { publicTests })} />
-        <CaseEditor title="Hidden test cases" cases={question.hiddenTests} onChange={(hiddenTests) => updateQuestion(index, { hiddenTests })} />
+        <CaseEditor signature={question.functionSignature} title="Examples" examples cases={question.examples} onChange={(examples) => updateQuestion(index, { examples })} />
+        <CaseEditor signature={question.functionSignature} title="Public test cases" cases={question.publicTests} onChange={(publicTests) => updateQuestion(index, { publicTests })} />
+        <CaseEditor signature={question.functionSignature} title="Hidden test cases" cases={question.hiddenTests} onChange={(hiddenTests) => updateQuestion(index, { hiddenTests })} />
       </section>)}
     </fieldset>
     <footer className="sticky bottom-0 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#17191c] py-3">
-      <Button type="button" variant="ghost" disabled={busy} onClick={() => { if (window.confirm("Discard this exam and reopen the classroom?")) discard.mutate(); }}>Cancel preparation</Button>
+      <Button type="button" variant="ghost" disabled={busy} onClick={() => { setConfirmation("discard"); }}>Cancel preparation</Button>
       <div className="flex gap-2">
         <Button type="submit" variant="outline" disabled={busy}>{save.isPending ? "Saving…" : "Save draft"}</Button>
         <Button className={examPrimaryButton} type="submit" value="start" disabled={busy || !draft.questions.length}>{start.isPending ? "Starting…" : "Start exam"}</Button>
@@ -157,7 +159,7 @@ function PublishedExam({ snapshot, receivedAt }: { snapshot: ExamSnapshot; recei
         return <div key={group} className="space-y-2">
           <h4 className="text-sm font-medium">{{ examples: "Examples", publicTests: "Public test cases", hiddenTests: "Hidden test cases" }[group]}</h4>
           {cases.map((item, position) => <div key={position} className="space-y-2 rounded bg-black/20 p-3 text-sm">
-            <div className="grid gap-2 sm:grid-cols-2"><div className="min-w-0">Input<pre className="overflow-x-auto text-gray-300">{item.arguments?examValue(item.arguments):item.input}</pre></div><div className="min-w-0">Expected output<pre className="overflow-x-auto text-gray-300">{examValue(item.expectedOutput)}</pre></div></div>
+            <div className="grid gap-2 sm:grid-cols-2"><div className="min-w-0">Input<pre className="overflow-x-auto text-gray-300">{item.arguments?examInputs(item.arguments):item.input}</pre></div><div className="min-w-0">Expected output<pre className="overflow-x-auto text-gray-300">{examValue(item.expectedOutput)}</pre></div></div>
             {item.explanation && <p className="whitespace-pre-wrap break-words">{item.explanation}</p>}
           </div>)}
         </div>;

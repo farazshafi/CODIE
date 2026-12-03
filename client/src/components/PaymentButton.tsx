@@ -1,5 +1,5 @@
 "use client"
-import { verifySubscriptionApi, subscribeToPlanApi, getUserSubscriptionApi, downgradeToFreePlanApi, saveFailedPaymentApi } from '@/apis/userSubscriptionApi';
+import { verifySubscriptionApi, subscribeToPlanApi, getUserSubscriptionApi, downgradeToFreePlanApi } from '@/apis/userSubscriptionApi';
 import { useMutationHook } from '@/hooks/useMutationHook';
 import { useUserStore } from '@/stores/userStore';
 import React, { useEffect, useState } from 'react'
@@ -51,12 +51,6 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
     }
   })
 
-  const { isLoading: savingFailedPayment, mutate: saveFailedPayment } = useMutationHook(saveFailedPaymentApi, {
-    onSuccess(data) {
-      toast.info(data.message)
-
-    }
-  })
 
   const { isLoading: subscribing, mutate: subscribe } = useMutationHook(subscribeToPlanApi, {
     onSuccess(data) {
@@ -71,10 +65,10 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
 
         const options: RazorpayOptions = {
           key: razorpayKey,
-          amount,
-          currency,
+          amount: data.data.amount,
+          currency: data.data.currency,
           name: "<CODIE> Online collabrative code editor",
-          description: "Test transaction",
+          description: planName + " monthly plan",
           order_id: data.data.id,
           handler: (response: { razorpay_order_id: string, razorpay_payment_id: string, razorpay_signature: string }) => {
             const verifyData = {
@@ -89,9 +83,9 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
             verifySubscription(verifyData)
           },
           prefill: {
-            name: "John Doe",
-            email: "john.doe@example.com",
-            contact: "9999999999",
+            name: user.name,
+            email: user.email,
+
           },
           theme: {
             color: "#1bf07c",
@@ -108,12 +102,7 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
 
           toast.error("Payment failed. Please try again.");
 
-          saveFailedPayment({
-            userId: user?.id,
-            planId: planId,
-            razorpayId: payment_id,
-            amount
-          })
+
         });
 
 
@@ -139,7 +128,7 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
   const handlePayment = () => {
     if (!user) return
     if (userSubscription?.nextPlanId) {
-      toast.info(`You've already scheduled a downgrade to the Basic Plan. This change will take effect on ${userSubscription.endDate}`)
+      toast.info(`You've already scheduled a plan change. This change will take effect on ${userSubscription.endDate}`)
       return
     }
 
@@ -155,7 +144,7 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
     }
     // renewing
     if (userSubscription?.id === planId) {
-      subscribe({ amount, currency })
+      subscribe({ planId })
 
       return
     }
@@ -168,11 +157,11 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
       downgradeToFreePlan({ userId: user?.id })
       return
     }
-    subscribe({ amount, currency })
+    subscribe({ planId })
   }
 
   const doPayment = () => {
-    subscribe({ amount, currency })
+    subscribe({ planId })
   }
 
   useEffect(() => {
@@ -186,11 +175,10 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
     };
   }, []);
 
-  if (subscribing || verifing || downgrading || savingFailedPayment || subscriptionLoading) {
+  if (subscribing || verifing || downgrading || subscriptionLoading) {
     if (subscribing) return <Loading fullScreen={true} text='Subscribing...' />
     if (verifing) return <Loading fullScreen={true} text='Verifing...' />
     if (downgrading) return <Loading fullScreen={true} text='Downgrading...' />
-    if (savingFailedPayment) return <Loading fullScreen={true} text='Saving Failed Payment...' />
     if (subscriptionLoading) return <Loading text='Fetching Subscriptions...' />
   }
 
@@ -215,14 +203,14 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
             userSubscription?.pricePerMonth < amount ? (
               <p>
                 You&apos;re upgrading to a higher plan. <strong>No refunds</strong> will be issued if you proceed.
-                The new premium features will become available <strong>only after your current plan expires</strong>.Do you still want to continue?
+                The new premium features will become available <strong>immediately after payment</strong>.Do you still want to continue?
               </p>
             ) : userSubscription?.pricePerMonth > amount ? (
               <p>
                 You&apos;re downgrading your subscription. <strong>New limitations will apply</strong> after your current plan ends.Are you sure you want to downgrade?
               </p>
             ) : (
-              <p>Are you sure you want to continue with this action?</p>
+              <p>Confirm your subscription change?</p>
             )
           }
 

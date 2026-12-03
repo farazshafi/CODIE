@@ -19,7 +19,7 @@ export class PaymentRepository extends BaseRepository<IPayment> implements IPaym
         const data = await this.model.aggregate([
             {
                 $match: {
-                    paymentStatus: 'completed',
+                    paymentStatus: 'completed', currency: 'INR',
                     paymentDate: { $gte: startDate }
                 }
             },
@@ -48,7 +48,7 @@ export class PaymentRepository extends BaseRepository<IPayment> implements IPaym
         const revenueData = await this.model.aggregate([
             {
                 $match: {
-                    paymentStatus: "completed",
+                    paymentStatus: "completed", currency: "INR",
                     paymentDate: {
                         $gte: new Date(`${year}-01-01T00:00:00.000Z`),
                         $lte: new Date(`${year}-12-31T23:59:59.999Z`)
@@ -87,7 +87,7 @@ export class PaymentRepository extends BaseRepository<IPayment> implements IPaym
         return await this.model.aggregate([
             {
                 $match: {
-                    paymentStatus: "completed",
+                    paymentStatus: "completed", currency: "INR",
                     paymentDate: {
                         $gte: new Date(`${year}-01-01T00:00:00.000Z`),
                         $lte: new Date(`${year}-12-31T23:59:59.999Z`)
@@ -107,7 +107,7 @@ export class PaymentRepository extends BaseRepository<IPayment> implements IPaym
     async getYearlyDataForGraphOverview(): Promise<{ _id: number, total: number }[]> {
         return await this.model.aggregate([
             {
-                $match: { paymentStatus: "completed" }
+                $match: { paymentStatus: "completed", currency: "INR" }
             },
             {
                 $group: {
@@ -120,7 +120,7 @@ export class PaymentRepository extends BaseRepository<IPayment> implements IPaym
 
     async yearlySalesReport(): Promise<{ revenue: number, year: number }[]> {
         const yearlyData = await this.model.aggregate([
-            { $match: { paymentStatus: "completed" } },
+            { $match: { paymentStatus: "completed", currency: "INR" } },
             {
                 $group: {
                     _id: { year: { $year: "$paymentDate" } },
@@ -158,10 +158,10 @@ export class PaymentRepository extends BaseRepository<IPayment> implements IPaym
         const monthlyData = await this.model.aggregate([
             {
                 $match: {
-                    paymentStatus: "completed",
+                    paymentStatus: "completed", currency: "INR",
                     paymentDate: {
                         $gte: new Date(`${year}-01-01`),
-                        $lte: new Date(`${year}-12-31`),
+                        $lt: new Date(Date.UTC(year+1,0,1)),
                     },
                 },
             },
@@ -204,14 +204,14 @@ export class PaymentRepository extends BaseRepository<IPayment> implements IPaym
     }
 
     async dailySalesReport(year: number, month: number): Promise<{ revenue: number, day: number }[]> {
-        const start = new Date(year, month - 1, 1);
-        const end = new Date(year, month, 0);
+        const start = new Date(Date.UTC(year, month - 1, 1));
+        const end = new Date(Date.UTC(year, month, 1));
 
         const dailyData = await this.model.aggregate([
             {
                 $match: {
-                    paymentStatus: "completed",
-                    paymentDate: { $gte: start, $lte: end },
+                    paymentStatus: "completed", currency: "INR",
+                    paymentDate: { $gte: start, $lt: end },
                 },
             },
             {
@@ -230,7 +230,7 @@ export class PaymentRepository extends BaseRepository<IPayment> implements IPaym
             },
         ]);
 
-        const daysInMonth = end.getDate();
+        const daysInMonth = new Date(Date.UTC(year,month,0)).getUTCDate();
 
         const map = new Map<number, number>();
         (dailyData || []).forEach((r: { day: number, revenue: number }) => {
@@ -252,13 +252,13 @@ export class PaymentRepository extends BaseRepository<IPayment> implements IPaym
     async salesReportByDate(date: string): Promise<{ revenue: number; date: string }> {
         const targetDate = new Date(date);
 
-        const startOfDay = new Date(targetDate.setHours(0, 0, 0, 0));
-        const endOfDay = new Date(targetDate.setHours(23, 59, 59, 999));
+        const startOfDay = new Date(targetDate.setUTCHours(0, 0, 0, 0));
+        const endOfDay = new Date(targetDate.setUTCHours(23, 59, 59, 999));
 
         const report = await this.model.aggregate([
             {
                 $match: {
-                    paymentStatus: "completed",
+                    paymentStatus: "completed", currency: "INR",
                     paymentDate: { $gte: startOfDay, $lte: endOfDay },
                 },
             },

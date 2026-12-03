@@ -25,6 +25,7 @@ export const checkUserSubscriptoin = async (req: Request, res: Response, next: N
         res.status(HttpStatusCode.UNAUTHORIZED).json({ message: "Unauthorized" })
     }
 
+    if(!token)return;
     const userSubscription = await userSubscriptionService.getUserSubscription(token.id)
     if (!userSubscription || !userSubscription.isActive) {
         res.status(HttpStatusCode.FORBIDDEN).json({ message: "Your subscription is inactive or not found." })
@@ -45,7 +46,7 @@ export const checkUserSubscriptoin = async (req: Request, res: Response, next: N
                 voice: subscription.chatSupport.voice,
                 id: subscription.id,
                 pricePerMonth: subscription.pricePerMonth,
-                maxPrivateProjects: subscription.maxPrivateProjects,
+                maxProjects: subscription.maxProjects,
                 nextPlanId: getUserSub.nextPlan,
                 endDate: getUserSub.endDate,
                 startDate: getUserSub.startDate,

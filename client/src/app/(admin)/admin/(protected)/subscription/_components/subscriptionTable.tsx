@@ -34,7 +34,7 @@ const SubscriptionTable: React.FC<SubscriptionTableProps> = ({ subscriptions, ha
                         <tr key={item._id} className="text-sm">
                             <td className="py-3">{item._id}</td>
                             <td className="py-3">{item.maxCollaborators}</td>
-                            <td className="py-3">{item.maxPrivateProjects}</td>
+                            <td className="py-3">{item.maxProjects}</td>
                             <td className="py-3">{item.name}</td>
                             <td className="py-3">{item.pricePerMonth === 0 ? "Free" : item.pricePerMonth + " ₹"}</td>
                             <td className="py-3">

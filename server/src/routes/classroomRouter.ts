@@ -1,3 +1,5 @@
+import {classroomHistoryService as history} from '../services/ClassroomHistoryService';
+import {z} from 'zod';
 import examWorkspaceRouter from "./examWorkspaceRouter";
 import { Router } from "express";
 import { authenticate } from "../middlewares/authenticate";
@@ -9,6 +11,9 @@ import { bulkWorkspacePermissionSchema, classroomMediaPermissionSchema, classroo
 
 const router = Router();
 router.use(authenticate, protect);
+router.get('/active',async(req,res,next)=>{try{res.set('Cache-Control','no-store').json({data:await history.active(req.user.id)});}catch(e){next(e);}});
+router.get('/history',async(req,res,next)=>{try{const {page,limit}=z.object({page:z.coerce.number().int().min(1).max(100000).default(1),limit:z.coerce.number().int().min(1).max(30).default(9)}).parse(req.query);res.set('Cache-Control','no-store').json({data:await history.list(req.user.id,page,limit)});}catch(e){next(e);}});
+router.delete('/:id/history',async(req,res,next)=>{try{await history.remove(req.user.id,req.params.id);res.json({data:null,message:'Removed from your history'});}catch(e){next(e);}});
 router.use("/:id/exam/workspace",examWorkspaceRouter);
 router.post("/", validate(createClassroomSchema), classroomController.create);
 router.get("/", classroomController.list);

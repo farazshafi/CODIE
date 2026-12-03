@@ -1,3 +1,4 @@
+import {EntitlementService} from './EntitlementService';
 import { randomUUID } from "node:crypto";
 import { IClassroom, isClassroomInExam } from "../models/ClassroomModel";
 import { ClassroomRepository } from "../repositories/ClassroomRepository";
@@ -20,6 +21,7 @@ export class ClassroomExamService {
     private readonly generateQuestions = generateExamQuestions,
     private readonly onStarted?: (id: string) => Promise<void>,
     private readonly execution = new ExamFunctionExecutionService(new PistonExecutionService()),
+    private readonly entitlement?: EntitlementService,
   ) {}
 
   async get(id: string, userId: string) {
@@ -68,6 +70,9 @@ export class ClassroomExamService {
       const { revision, ...content } = input;
       const draft = { ...content, revision: randomUUID() };
       if (!(await this.classrooms.saveExam(id, revision, draft, start ? new Date() : undefined)).modifiedCount) throw this.conflict();
+      if (start && current.expiresAt) {
+        await import('../models/ClassroomModel').then(({default:Model})=>Model.updateOne({_id:id},{$min:{examEndsAt:current.expiresAt}}));
+      }
       if (start) {
         this.publisher.closeClassroomWorkspace(id.toLowerCase());
         this.publish(id);
@@ -89,6 +94,7 @@ export class ClassroomExamService {
 
   async generate(id: string, userId: string, input: ExamGeneration) {
     this.requirePreparation(await this.requireTeacher(id, userId));
+    if(this.entitlement)await this.entitlement.consume(userId,"aiGenerations");
     return this.generateQuestions(input);
   }
 
@@ -113,7 +119,7 @@ export class ClassroomExamService {
   private async requireTeacher(id: string, userId: string) {
     const classroom = await this.requireClassroom(id, false);
     if (classroom.ownerId.toString() !== userId) throw new HttpError(403, "Only the teacher can manage this exam");
-    if (classroom.status !== "active") throw new HttpError(409, "This classroom has ended");
+    if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "This classroom has ended");
     return classroom;
   }
 }

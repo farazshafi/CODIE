@@ -1,3 +1,4 @@
+import axios from 'axios';
 
 import * as monaco from 'monaco-editor';
 import { create } from "zustand";
@@ -110,10 +111,8 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => ({
             });
         } catch (error) {
             console.log("Error running code:", error);
-            set({
-                error: "Error running code",
-                executionResult: { code, output: "", error: "Error running code" },
-            });
+            const message=axios.isAxiosError(error)?error.response?.data?.message || "Error running code":"Error running code";
+            set({error:message,executionResult:{code,output:"",error:message}});
         } finally {
             set({ isRunning: false });
         }
@@ -121,18 +120,7 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => ({
 }));
 
 export const warmupPistonEngine = async () => {
-    const pistonUrl = (process.env.NEXT_PUBLIC_PISTON_URL || "https://piston-4hy6.onrender.com").replace(/\/$/, "");
-
-    // Fire a lightweight request directly to Piston so Render can wake it up.
-    // no-cors is intentional: the warm-up only needs to reach Render; the app
-    // does not need to read the response or depend on Piston's CORS settings.
-    void fetch(`${pistonUrl}/api/v2/runtimes`, {
-        method: "GET",
-        mode: "no-cors",
-        cache: "no-store",
-    }).catch(() => {
-        // Keep startup silent if the warm-up request cannot be sent.
-    });
+    void API.get('/execute/runtimes').catch(() => undefined);
 };
 
 export const getExecutionResult = () => useCodeEditorStore.getState().executionResult;

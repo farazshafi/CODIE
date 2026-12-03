@@ -34,7 +34,7 @@ export class ClassroomExecutionService {
     const classroom = await this.classrooms.findById(classroomId);
     if (!classroom) throw new HttpError(404, "Classroom not found");
     if (classroom.ownerId.toString() !== userId) throw new HttpError(403, "Only the teacher can run shared code");
-    if (classroom.status !== "active") throw new HttpError(409, "Ended classrooms cannot run code");
+    if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot run code");
     if (isClassroomInExam(classroom)) throw new HttpError(409, "Code execution is closed for the exam");
     const workspace = await this.workspaces.getByClassroom(classroomId);
     if (!workspace) throw new HttpError(404, "Classroom workspace was not initialized");

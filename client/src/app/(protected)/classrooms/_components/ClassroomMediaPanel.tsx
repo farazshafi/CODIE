@@ -9,6 +9,7 @@ import { Camera, CameraOff, Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff, V
 import { Button } from "@/components/ui/button";
 import { useSocket } from "@/context/SocketContext";
 import { toast } from "sonner";
+import type { ClassroomMediaPermissions } from "@/apis/classroomApi";
 
 type JoinResult = { ok: boolean; url?: string; token?: string; error?: string };
 type MediaSource = Track.Source.Microphone | Track.Source.Camera | Track.Source.ScreenShare;
@@ -18,10 +19,14 @@ const changes = [
   RoomEvent.LocalTrackPublished, RoomEvent.LocalTrackUnpublished, RoomEvent.AudioPlaybackStatusChanged,
   RoomEvent.ConnectionStateChanged,
 ] as const;
+const grantAllowsSource = (active: Room | null, source: MediaSource) => {
+  const grants = active?.localParticipant.permissions;
+  return !active || Boolean(grants?.canPublish && (!grants.canPublishSources?.length || grants.canPublishSources.some(allowed => Track.sourceFromProto(allowed) === source)));
+};
 const labels = { microphone: "microphone", camera: "camera", screen_share: "screen sharing" };
 
-export default function ClassroomMediaPanel({ classroomId, userId, isTeacher, isEnded, canPublish }: {
-  classroomId: string; userId?: string; isTeacher: boolean; isEnded: boolean; canPublish: boolean;
+export default function ClassroomMediaPanel({ classroomId, userId, isTeacher, isEnded, permissions }: {
+  classroomId: string; userId?: string; isTeacher: boolean; isEnded: boolean; permissions?: ClassroomMediaPermissions;
 }) {
   const { socket, isConnected } = useSocket();
   const [room, setRoom] = useState<Room | null>(null);
@@ -35,8 +40,10 @@ export default function ClassroomMediaPanel({ classroomId, userId, isTeacher, is
   const captureInProgress = useRef(false);
   const previews = useRef(new Map<MediaSource, LocalTrack>());
   const captureVersion = useRef(0);
-  const latestAllowed = useRef(isTeacher || canPublish);
-  latestAllowed.current = isTeacher || canPublish;
+  const sourceAllowed = (source: MediaSource) => isTeacher || permissions?.[source === Track.Source.Microphone ? 'microphone' : source === Track.Source.Camera ? 'camera' : 'screenShare'] !== false;
+  const latestAllowed = useRef(sourceAllowed);
+  latestAllowed.current = sourceAllowed;
+  const canUseSource = (active: Room | null, source: MediaSource) => latestAllowed.current(source) && grantAllowsSource(active, source);
   const ended = useRef(isEnded);
   ended.current = isEnded;
 
@@ -101,8 +108,13 @@ export default function ClassroomMediaPanel({ classroomId, userId, isTeacher, is
         announce(sid, true);
         for (const event of changes) joiningRoom.on(event, update);
         joiningRoom.on(RoomEvent.ParticipantPermissionsChanged, (_previous, participant) => {
-          if (participant === joiningRoom.localParticipant && !participant.permissions?.canPublish) {
-            for (const publication of participant.trackPublications.values()) publication.track?.stop();
+          if (participant === joiningRoom.localParticipant) {
+            for (const publication of participant.trackPublications.values()) {
+              if (publication.track && !canUseSource(joiningRoom, publication.source as MediaSource)) {
+                publication.track.stop();
+                void participant.unpublishTrack(publication.track, true).catch(() => undefined);
+              }
+            }
           }
           update();
         });
@@ -130,7 +142,7 @@ export default function ClassroomMediaPanel({ classroomId, userId, isTeacher, is
         const stagedTracks = Array.from(previews.current.values());
         previews.current.clear();
         for (const track of stagedTracks) {
-          if (currentRoom.current !== joiningRoom || !joiningRoom.localParticipant.permissions?.canPublish) {
+          if (currentRoom.current !== joiningRoom || !canUseSource(joiningRoom, track.source as MediaSource)) {
             track.stop();
             continue;
           }
@@ -184,21 +196,26 @@ export default function ClassroomMediaPanel({ classroomId, userId, isTeacher, is
   useEffect(() => { if (isEnded) controls.current?.leave("Classroom ended"); }, [isEnded]);
 
   useEffect(() => {
-    if (isTeacher || canPublish) return;
-    ++captureVersion.current;
-    previews.current.forEach((track) => track.stop());
-    previews.current.clear();
+    for (const [source, track] of previews.current) {
+      if (!latestAllowed.current(source)) { track.stop(); previews.current.delete(source); }
+    }
+    const active = currentRoom.current;
+    if (active) for (const publication of active.localParticipant.trackPublications.values()) {
+      if (publication.track && !latestAllowed.current(publication.source as MediaSource)) {
+        publication.track.stop();
+        void active.localParticipant.unpublishTrack(publication.track, true).catch(() => undefined);
+      }
+    }
     render((count) => count + 1);
-  }, [isTeacher, canPublish]);
+  }, [isTeacher, permissions?.microphone, permissions?.camera, permissions?.screenShare]);
 
   const local = room?.localParticipant;
   const joined = Boolean(room);
-  const allowed = Boolean(local ? local.permissions?.canPublish : isTeacher || canPublish);
   const connected = room?.state === ConnectionState.Connected;
 
   async function toggle(source: MediaSource) {
     const active = currentRoom.current;
-    if (!allowed || ended.current || joining || captureInProgress.current || (active && !connected)) return;
+    if (!canUseSource(active, source) || ended.current || joining || captureInProgress.current || (active && !connected)) return;
     if (!active && source === Track.Source.ScreenShare) return;
     const version = captureVersion.current;
     const participant = active?.localParticipant;
@@ -216,7 +233,7 @@ export default function ClassroomMediaPanel({ classroomId, userId, isTeacher, is
         : source === Track.Source.Microphone ? [await createLocalAudioTrack()]
           : await createLocalScreenTracks({ audio: false });
       if (captureVersion.current !== version || currentRoom.current !== active || ended.current ||
-        !(participant ? participant.permissions?.canPublish : latestAllowed.current)) {
+        !canUseSource(active, source)) {
         tracks.forEach((track) => track.stop());
         return;
       }
@@ -237,7 +254,7 @@ export default function ClassroomMediaPanel({ classroomId, userId, isTeacher, is
   const preview = previews.current.get(Track.Source.Camera);
   const cameraOn = Boolean(local?.isCameraEnabled || preview);
   const sharing = Boolean(local?.isScreenShareEnabled);
-  const disabled = !allowed || isEnded || capturing || joining || (joined ? !connected : !isConnected);
+  const disabled = isEnded || capturing || joining || (joined ? !connected : !isConnected);
   return <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
     <p className="text-xs text-gray-400" role="status">{isEnded ? "Classroom ended" : status}</p>
     {local ? <ParticipantMedia participant={local} local videoVisible /> : preview ? <MediaElement track={preview} /> : <p className="text-xs text-gray-400">Your camera is off</p>}
@@ -245,14 +262,14 @@ export default function ClassroomMediaPanel({ classroomId, userId, isTeacher, is
       <ParticipantMedia key={participant.sid} participant={participant} videoVisible={videoVisible} />)}
     {room && !room.canPlaybackAudio && <Button size="sm" onClick={() => void room.startAudio().catch(() => toast.error("Audio playback is blocked."))}><Volume2 />Enable sound</Button>}
     <div className="flex flex-wrap justify-center gap-2 border-t border-white/10 pt-3">
-      <Button size="icon" variant={micOn ? "default" : "outline"} aria-label={micOn ? "Turn microphone off" : "Turn microphone on"} disabled={disabled} onClick={() => void toggle(Track.Source.Microphone)}>{micOn ? <Mic /> : <MicOff />}</Button>
-      <Button size="icon" variant={cameraOn ? "default" : "outline"} aria-label={cameraOn ? "Turn camera off" : "Turn camera on"} disabled={disabled} onClick={() => void toggle(Track.Source.Camera)}>{cameraOn ? <Camera /> : <CameraOff />}</Button>
+      <Button size="icon" variant={micOn ? "default" : "outline"} aria-label={micOn ? "Turn microphone off" : "Turn microphone on"} disabled={disabled || (!sourceAllowed(Track.Source.Microphone) || !grantAllowsSource(room, Track.Source.Microphone))} title={sourceAllowed(Track.Source.Microphone) ? undefined : "Microphone blocked by teacher"} onClick={() => void toggle(Track.Source.Microphone)}>{micOn ? <Mic /> : <MicOff />}</Button>
+      <Button size="icon" variant={cameraOn ? "default" : "outline"} aria-label={cameraOn ? "Turn camera off" : "Turn camera on"} disabled={disabled || (!sourceAllowed(Track.Source.Camera) || !grantAllowsSource(room, Track.Source.Camera))} title={sourceAllowed(Track.Source.Camera) ? undefined : "Camera blocked by teacher"} onClick={() => void toggle(Track.Source.Camera)}>{cameraOn ? <Camera /> : <CameraOff />}</Button>
       <Button size="icon" variant="outline" aria-label={videoVisible ? "Hide incoming video" : "Show incoming video"} onClick={() => setVideoVisible((show) => !show)}>{videoVisible ? <Video /> : <VideoOff />}</Button>
-      <Button size="icon" variant={sharing ? "default" : "outline"} aria-label={sharing ? "Stop sharing screen" : "Share screen"} disabled={disabled || !joined} onClick={() => void toggle(Track.Source.ScreenShare)}><MonitorUp /></Button>
+      <Button size="icon" variant={sharing ? "default" : "outline"} aria-label={sharing ? "Stop sharing screen" : "Share screen"} disabled={disabled || !joined || (!sourceAllowed(Track.Source.ScreenShare) || !grantAllowsSource(room, Track.Source.ScreenShare))} title={sourceAllowed(Track.Source.ScreenShare) ? undefined : "Screen sharing blocked by teacher"} onClick={() => void toggle(Track.Source.ScreenShare)}><MonitorUp /></Button>
     </div>
     {joined || joining ? <Button variant="destructive" onClick={() => controls.current?.leave("Call left")}><PhoneOff />{joining ? "Cancel" : "Leave call"}</Button>
       : <Button className="bg-emerald-500 text-slate-950 hover:bg-emerald-400" disabled={!isConnected || isEnded || capturing} onClick={() => controls.current?.join()}><Video />{isTeacher ? "Start or join call" : "Join call"}</Button>}
-    {!allowed && <p className="text-xs text-amber-200">You can watch and listen. Your teacher can enable your microphone, camera, and screen sharing.</p>}
+    {!isTeacher && ([['microphone', 'Microphone'], ['camera', 'Camera'], ['screenShare', 'Screen sharing']] as const).filter(([source]) => permissions?.[source] === false).map(([source, label]) => <p key={source} className="text-xs text-amber-200">{label} is blocked by your teacher.</p>)}
   </div>;
 }
 

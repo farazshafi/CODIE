@@ -3,14 +3,18 @@ import mongoose, { Document, Model, Schema } from "mongoose";
 export interface ISubscriptionBase {
     name: string;
     pricePerMonth: number;
-    maxPrivateProjects: number;
+    maxProjects: number;
     maxCollaborators: number;
+    studentsPerClassroom: number;
+    classroomsPerMonth: number;
+    classroomDurationMinutes: number;
+    aiGenerationsPerMonth: number;
     chatSupport: {
         text: boolean;
         voice: boolean;
     };
     aiFeature: {
-        codeSuggestion: boolean;
+
         codeExplanation: boolean;
     },
     limits: {
@@ -33,7 +37,11 @@ const SubscriptionSchema: Schema = new Schema({
         required: true,
         min: 0
     },
-    maxPrivateProjects: {
+    studentsPerClassroom: { type: Number, required: true, min: 1 },
+    classroomsPerMonth: { type: Number, required: true, min: 1 },
+    classroomDurationMinutes: { type: Number, required: true, min: 1 },
+    aiGenerationsPerMonth: { type: Number, required: true, min: 0 },
+    maxProjects: {
         type: Number,
         required: true
     },
@@ -44,18 +52,14 @@ const SubscriptionSchema: Schema = new Schema({
     chatSupport: {
         text: {
             type: Boolean,
-            default: false
+            default: true
         },
         voice: {
             type: Boolean,
-            default: false
+            default: true
         }
     },
     aiFeature: {
-        codeSuggestion: {
-            type: Boolean,
-            default: false
-        },
         codeExplanation: {
             type: Boolean,
             default: false
