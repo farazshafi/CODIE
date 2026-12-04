@@ -1,395 +1,139 @@
-import { NextFunction, Request, Response } from "express"
-import { GoogleAuthInput, LoginInput, UserInput } from "../validation/userValidation"
-import redis from "../config/redis"
-import { generateAccessToken, generateRefreshToken, verifyRefreshToken } from "../utils/jwtTokenUtil"
-import bcrypt from "bcryptjs"
-import { IUserService } from "../services/interface/IUserService"
-import { IOtpService } from "../services/interface/IOtpServices"
-import crypto from "crypto"
-import { IMailService } from "../services/interface/IMailService"
-import jwt from "jsonwebtoken"
-import { HttpStatusCode } from "../utils/httpStatusCodes"
-import { ApiResponse } from "../utils/ApiResponse"
-import { getRefreshTokenCookieOptions } from "../utils/authCookie"
-import cloudinary from "../config/cloudinary"
+import { NextFunction, Request, Response } from "express";
+import { UserInput } from "../validation/userValidation";
+import { comparePassword } from "../utils/password";
+import { IUserService } from "../services/interface/IUserService";
+import { OtpService } from "../services/OtpServices";
+import { createHash, randomBytes } from "crypto";
+import { IMailService } from "../services/interface/IMailService";
+import { HttpStatusCode } from "../utils/httpStatusCodes";
+import { logger } from "../utils/logger";
+import { HttpError } from "../utils/HttpError";
+import { ApiResponse } from "../utils/ApiResponse";
+import { getRefreshTokenCookieOptions } from "../utils/authCookie";
+import { verifyFirebaseGoogle } from "../utils/firebaseGoogle";
+import { createSession, refreshSession, revokeSession, sha256 } from "../services/UserSessions";
+import { SocketEventPublisher } from "../sockets/SocketEventPublisher";
+import { IUser } from "../models/UserModel";
+
+const dummyPasswordHash = "$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
 
 export class UserController {
     constructor(
         private readonly _userService: IUserService,
-        private readonly _otpService: IOtpService,
+        private readonly _otpService: OtpService,
         private readonly _mailService: IMailService,
-    ) { }
+        private readonly sockets: SocketEventPublisher,
+    ) {}
+
+    private respond(res: Response, status: number, data: unknown, message: string) {
+        res.set("Cache-Control", "no-store").status(status).json(new ApiResponse(status, data, message));
+    }
+
+    private async signIn(res: Response, user: IUser, status = 200) {
+        const { refreshToken, accessToken, maxAge } = await createSession(user);
+        res.cookie("refreshToken", refreshToken, getRefreshTokenCookieOptions(maxAge));
+        this.respond(res, status, {
+            id: user.id, name: user.name, email: user.email, avatar: user.avatarUrl,
+            isAdmin: false, isPublic: user.isPublic, github: user.github, portfolio: user.portfolio, accessToken,
+        }, status === 201 ? "User registered successfully" : "Signed in successfully");
+    }
 
     createUser = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const validatedUser: UserInput = req.body
-            const userExist = await this._userService.findUserByEmail(validatedUser.email)
-
-            if (userExist) {
-                const response = new ApiResponse(HttpStatusCode.BAD_REQUEST, null, "User already exist")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            await this._otpService.generateAndSendOtp(validatedUser.email)
-
-            const redisKey = `pendingUser:${validatedUser.email}`
-            await redis.set(redisKey, JSON.stringify(validatedUser), 'EX', 300)
-
-            const response = new ApiResponse(
-                HttpStatusCode.OK,
-                null,
-                "OTP sent to email. Please verify to complete registration."
-            )
-            res.status(response.statusCode).json(response)
-
-        } catch (error) {
-            next(error)
-        }
-    }
+            const data: UserInput = req.body;
+            if (await this._userService.findUserByEmail(data.email)) throw new HttpError(409, "Registration could not be started. Try signing in.");
+            const challenge = await this._otpService.start(data);
+            this.respond(res, 200, challenge, "OTP sent to email. Please verify to complete registration.");
+        } catch (error) { next(error); }
+    };
 
     verifyOtp = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { email, otp } = req.body
-
-            await this._otpService.verifyOtp(email, otp)
-
-            const redisKey = `pendingUser:${email}`
-            const userDataStr = await redis.get(redisKey)
-
-            if (!userDataStr) {
-                const response = new ApiResponse(HttpStatusCode.BAD_REQUEST, null, "No pending registration found or expired.")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            const userData: UserInput = JSON.parse(userDataStr)
-
-            const newUser = await this._userService.createUser(userData)
-
-            await redis.del(redisKey)
-
-            const payload = { id: newUser._id, email: newUser.email, isAdmin: newUser.isAdmin }
-
-            const accessToken = generateAccessToken(payload)
-            const refreshToken = generateRefreshToken(payload)
-
-            res.cookie("refreshToken", refreshToken, getRefreshTokenCookieOptions())
-
-            const response = new ApiResponse(
-                HttpStatusCode.CREATED,
-                {
-                    name: newUser.name,
-                    email: newUser.email,
-                    id: newUser._id,
-                    isAdmin: newUser.isAdmin,
-                    isPublic: newUser.isPublic,
-                    accessToken
-                },
-                "User registered successfully"
-            )
-            res.status(response.statusCode).json(response)
-
-        } catch (error) {
-            next(error)
-        }
-    }
+            const challenge = await this._otpService.consume(req.body.challengeId, req.body.otp);
+            const user = await this._userService.createVerifiedUser(challenge);
+            await this.signIn(res, user, 201);
+        } catch (error) { next(error); }
+    };
 
     resendOtp = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { email } = req.body
-
-            const redisKey = `pendingUser:${email}`
-            const userDataStr = await redis.get(redisKey)
-
-            if (!userDataStr) {
-                const response = new ApiResponse(HttpStatusCode.BAD_REQUEST, null, "No pending registration found or expired.")
-                res.status(response.statusCode).json(response)
-            }
-
-            await this._otpService.generateAndSendOtp(email)
-
-            const response = new ApiResponse(
-                HttpStatusCode.OK,
-                null,
-                "OTP resent to email. Please verify to complete registration."
-            )
-            res.status(response.statusCode).json(response)
-
-        } catch (error) {
-            next(error)
-        }
-    }
+            const timing = await this._otpService.resend(req.body.challengeId);
+            this.respond(res, 200, timing, "OTP resent to email.");
+        } catch (error) { next(error); }
+    };
 
     resetLink = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { email } = req.body
-
-            const user = await this._userService.findUserByEmail(email)
-            if (!user) {
-                const response = new ApiResponse(HttpStatusCode.NOT_FOUND, null, "User Not Found!")
-                res.status(response.statusCode).json(response)
-                return
+            const user = await this._userService.findUserByEmail(req.body.email);
+            if (user?.password && !user.googleId && !user.googleSubject && !user.isBlocked && !user.isAdmin) {
+                const token = randomBytes(32).toString("hex");
+                const link = new URL("/reset-password", process.env.CLIENT_URL);
+                link.searchParams.set("token", token);
+                link.searchParams.set("email", user.email);
+                await this._userService.issuePasswordReset(user.id, sha256(token), new Date(Date.now() + 3600_000));
+                try { await this._mailService.sendResetLink(user.email, link.toString()); }
+                catch { logger.warn("Password reset email could not be sent"); }
             }
-            if (user.googleId) {
-                const response = new ApiResponse(HttpStatusCode.BAD_REQUEST, null, "Password reset is not available for Google accounts.")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            const resetToken = crypto.randomBytes(32).toString("hex")
-
-            const hashedToken = crypto.createHash("sha256").update(resetToken).digest("hex")
-            await this._userService.savePasswordResetToken(email, hashedToken, new Date(Date.now() + 3600000)); // 1h
-
-            const resetLink = `${process.env.CLIENT_URL}/reset-password?token=${resetToken}&email=${email}`
-
-            await this._mailService.sendResetLink(email, resetLink)
-
-            const response = new ApiResponse(HttpStatusCode.OK, null, "Password reset link sent to your email.")
-            res.status(response.statusCode).json(response)
-        } catch (error) {
-            next(error)
-        }
-    }
+            this.respond(res, 200, null, "If the account is eligible, you’ll receive an email with a reset link.");
+        } catch (error) { next(error); }
+    };
 
     loginUser = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const credential: LoginInput = req.body
-
-            const userExist = await this._userService.findUserByEmail(credential.email)
-
-            if (!userExist) {
-                const response = new ApiResponse(HttpStatusCode.NOT_FOUND, null, "User not exists")
-                res.status(response.statusCode).json(response)
-                return
+            const { email, password } = req.body;
+            const user = await this._userService.findUserByEmail(email);
+            const matches = await comparePassword(password, user?.password || dummyPasswordHash);
+            if (!matches || !user?.password || user.googleId || user.googleSubject || user.isAdmin) {
+                throw new HttpError(401, "Invalid email or password");
             }
-
-            if (userExist.isBlocked) {
-                const response = new ApiResponse(HttpStatusCode.FORBIDDEN, { isBlocked: true }, "User Blocked")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            if (userExist.googleId && userExist.googleId.length > 1) {
-                const response = new ApiResponse(HttpStatusCode.CONFLICT, null, "This account is associated with Google, please login with Google instead.")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            const isPasswordCorrect = await bcrypt.compare(credential.password, userExist.password)
-
-            if (!isPasswordCorrect) {
-                const response = new ApiResponse(HttpStatusCode.UNAUTHORIZED, null, "Invalid password or email")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            const payload = { id: userExist._id, email: userExist.email, isAdmin: userExist.isAdmin }
-
-            const accessToken = generateAccessToken(payload)
-            const refreshToken = generateRefreshToken(payload)
-
-            res.cookie("refreshToken", refreshToken, getRefreshTokenCookieOptions())
-
-            const response = new ApiResponse(
-                HttpStatusCode.OK,
-                {
-                    name: userExist.name,
-                    email: userExist.email,
-                    avatar: userExist.avatarUrl,
-                    id: userExist._id,
-                    isAdmin: userExist.isAdmin,
-                    github: userExist.github,
-                    portfolio: userExist.portfolio,
-                    isPublic: userExist.isPublic,
-                    accessToken
-                },
-                "Login Success"
-            )
-            res.status(response.statusCode).json(response)
-
-        } catch (err) {
-            next(err)
-        }
-    }
+            if (user.isBlocked) throw new HttpError(403, "User is blocked");
+            await this.signIn(res, user);
+        } catch (error) { next(error); }
+    };
 
     logoutUser = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const token = req.headers.authorization?.split(" ")[1]
+            const bearer = /^Bearer ([^ ]+)$/i.exec(req.get("Authorization") || "")?.[1];
+            const revoked = await Promise.all([revokeSession(bearer, false), revokeSession(req.cookies.refreshToken, true)]);
+            for (const sid of new Set(revoked)) if (sid) this.sockets.disconnectAuthSession(sid);
+            const { maxAge: _maxAge, ...options } = getRefreshTokenCookieOptions();
+            res.clearCookie("refreshToken", options);
+            this.respond(res, 200, null, "Logged out successfully");
+        } catch (error) { next(error); }
+    };
 
-            const decoded = jwt.decode(token)
-
-            if (!decoded || !decoded.exp) {
-                const response = new ApiResponse(HttpStatusCode.BAD_REQUEST, null, "Invalid token")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            const expiresAt = decoded.exp
-            const ttl = expiresAt - Math.floor(Date.now() / 1000)
-            if (ttl > 0) {
-                await redis.setex(`blacklist:${token}`, ttl, "true")
-            }
-
-            const response = new ApiResponse(HttpStatusCode.OK, null, "Logged out successfully")
-            res.status(response.statusCode).json(response)
-            return
-        } catch (err) {
-            next(err)
-        }
-    }
-
-    googleRegisterAuth = async (req: Request, res: Response, next: NextFunction) => {
+    private googleAuth = (register: boolean) => async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const validatedUser: GoogleAuthInput = req.body
-            let user = await this._userService.findUserByEmail(validatedUser.email)
+            const identity = await verifyFirebaseGoogle(req.body.credential);
+            const user = await this._userService.googleUser(identity, register);
+            await this.signIn(res, user);
+        } catch (error) { next(error); }
+    };
 
-            if (user && !user.googleId) {
-                const response = new ApiResponse(HttpStatusCode.CONFLICT, null, "An account with this email already exists")
-                res.status(response.statusCode).json(response)
-                return
-            }
+    googleRegisterAuth = this.googleAuth(true);
+    googleLoginAuth = this.googleAuth(false);
 
-            if (!user) {
-                const newUserPayload = {
-                    name: validatedUser.name,
-                    email: validatedUser.email,
-                    googleId: validatedUser.googleId,
-                    avatarUrl: validatedUser.avatarUrl ?? "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTcDdrIJuxsoeWIjwPqSfcL9PFqVdc5-F6Urm4CjOcfCMPH752K-36Xj0tjyazZqKWWk8g",
-                    isAdmin: validatedUser.isAdmin ?? false,
-                    isBlocked: validatedUser.isBlocked ?? false,
-                };
-                user = await this._userService.createUser(newUserPayload);
-            }
-
-
-            const payload = { id: user!._id, email: user!.email, isAdmin: user!.isAdmin }
-            const accessToken = generateAccessToken(payload)
-            const refreshToken = generateRefreshToken(payload)
-
-            res.cookie("refreshToken", refreshToken, getRefreshTokenCookieOptions())
-
-            const response = new ApiResponse(
-                HttpStatusCode.OK,
-                {
-                    name: user!.name,
-                    email: user!.email,
-                    avatar: user!.avatarUrl,
-                    id: user!._id,
-                    isAdmin: user!.isAdmin,
-                    isPublic: user!.isPublic,
-                    accessToken
-                },
-                "Google Auth Success"
-            )
-            res.status(response.statusCode).json(response)
-            return
-        } catch (err) {
-            next(err)
-        }
-    }
-
-    googleLoginAuth = async (req: Request, res: Response, next: NextFunction) => {
+    refreshAccessToken = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { email } = req.body
-            if (!email) {
-                const response = new ApiResponse(HttpStatusCode.BAD_REQUEST, null, "Email is required")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            const user = await this._userService.findUserByEmail(email)
-            if (!user) {
-                const response = new ApiResponse(HttpStatusCode.NOT_FOUND, null, "User not exists")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            if (user.isBlocked) {
-                const response = new ApiResponse(HttpStatusCode.FORBIDDEN, { isBlocked: true }, "User is blocked! Can't access")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            if (user && !user.googleId) {
-                const response = new ApiResponse(HttpStatusCode.CONFLICT, null, "An account with this email already exists")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            const payload = { id: user._id, email: user.email, isAdmin: user.isAdmin }
-            const accessToken = generateAccessToken(payload)
-            const refreshToken = generateRefreshToken(payload)
-
-            res.cookie("refreshToken", refreshToken, getRefreshTokenCookieOptions())
-
-            const response = new ApiResponse(
-                HttpStatusCode.OK,
-                {
-                    name: user.name,
-                    email: user.email,
-                    avatar: user.avatarUrl,
-                    id: user._id,
-                    isAdmin: user.isAdmin,
-                    github: user.github,
-                    portfolio: user.portfolio,
-                    isPublic: user.isPublic,
-                    accessToken
-                },
-                "Google Auth Success"
-            )
-            res.status(response.statusCode).json(response)
-            return
-        } catch (err) {
-            next(err)
-        }
-    }
-
-    refreshAccessToken = async (req: Request, res: Response) => {
-        try {
-            const token = req.cookies.refreshToken
-            if (!token) {
-                const response = new ApiResponse(HttpStatusCode.NOT_FOUND, null, "Refresh token missing")
-                res.status(response.statusCode).json(response)
-                return
-            }
-
-            const decoded = verifyRefreshToken(token)
-            const accessToken = generateAccessToken({ id: decoded.id, email: decoded.email })
-
-            const response = new ApiResponse(HttpStatusCode.OK, { accessToken }, "Access token refreshed")
-            res.status(response.statusCode).json(response)
-            return
-
-        } catch (err) {
-            const response = new ApiResponse(HttpStatusCode.FORBIDDEN, null, err.message || "Invalid refresh token")
-            res.status(response.statusCode).json(response)
-        }
-    }
+            const token = req.cookies.refreshToken;
+            if (typeof token !== "string") throw new HttpError(401, "Session expired. Please sign in again.");
+            const result = await refreshSession(token, req.body.userId, sid => this.sockets.disconnectAuthSession(sid));
+            if (result.refreshToken) res.cookie("refreshToken", result.refreshToken, getRefreshTokenCookieOptions(result.maxAge));
+            this.respond(res, 200, { accessToken: result.accessToken }, "Access token refreshed");
+        } catch (error) { next(error); }
+    };
 
     setNewPassword = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { email, password, token } = req.body
-            const hashedToken = crypto.createHash("sha256").update(token).digest("hex")
-
-            const resetEntry = await this._userService.findResetToken(hashedToken, email)
-            if (!resetEntry || Number(resetEntry.expireAt) < Date.now()) {
-                const response = new ApiResponse(HttpStatusCode.BAD_REQUEST, null, "Invalid or expired token.")
-                res.status(response.statusCode).json(response)
-                return
+            const { email, password, token } = req.body;
+            const userId = await this._userService.resetPassword(email, sha256(token), password);
+            if (!userId) {
+                throw new HttpError(400, "Invalid or expired reset link.");
             }
-
-            await this._userService.updateUserPassword(email, password)
-            await this._userService.deleteResetToken(email)
-
-            const response = new ApiResponse(HttpStatusCode.OK, null, "Password has been reset successfully.")
-            res.status(response.statusCode).json(response)
-
-        } catch (err) {
-            next(err)
-        }
-    }
+            this.sockets.disconnectAuthUser(userId);
+            this.respond(res, 200, null, "Password has been reset successfully.");
+        } catch (error) { next(error); }
+    };
 
     searchUsers = async (req: Request, res: Response, next: NextFunction) => {
         try {
@@ -536,7 +280,7 @@ export class UserController {
 
             // SHA-1 signature: sign "folder=avatars&timestamp=<ts>" + api_secret
             const sigString = `folder=${folder}&timestamp=${timestamp}${apiSecret}`
-            const signature = crypto.createHash("sha1").update(sigString).digest("hex")
+            const signature = createHash("sha1").update(sigString).digest("hex")
 
             // Build multipart form
             const formData = new FormData()

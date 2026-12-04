@@ -1,16 +1,13 @@
-import { IResetLink } from "../../models/ResetLinkModel";
 import { IUser } from "../../models/UserModel";
-import { GoogleAuthInput, UserInput } from "../../validation/userValidation";
+import { verifyFirebaseGoogle } from "../../utils/firebaseGoogle";
 
 
 export interface IUserService {
-    createUser(data: UserInput): Promise<IUser>;
+    createVerifiedUser(data: { name: string; email: string; passwordHash: string }): Promise<IUser>;
     findUserByEmail(email: string): Promise<IUser>;
-    handleGoogleAuth(data: GoogleAuthInput): Promise<IUser>;
-    savePasswordResetToken(email: string, hashedToken: string, expireDate: Date): Promise<IResetLink>;
-    findResetToken(tokenHash: string, email: string): Promise<IResetLink>;
-    updateUserPassword(email: string, password: string): Promise<void>;
-    deleteResetToken(email: string): Promise<void>;
+    googleUser(identity: Awaited<ReturnType<typeof verifyFirebaseGoogle>>, register: boolean): Promise<IUser>;
+    issuePasswordReset(userId: string, hash: string, expiresAt: Date): Promise<void>;
+    resetPassword(email: string, hash: string, password: string): Promise<string | null>;
     searchAllUsers(input: string, userId: string): Promise<IUser[]>;
     findUsersWithPagination(filter: Record<string, unknown>, page: number, limit: number): Promise<IUser[]>;
     countUsers(filter: Record<string, unknown>): Promise<number>;

@@ -134,8 +134,8 @@ export class ClassroomService implements IClassroomService {
       this.publisher.publishUserEvent(targetUserId, event, payload);
       if (action === "approve") this.publisher.publishClassroomEvent(classroomId, "classroom:participant-joined", payload);
       if (action === "remove") {
-        await this.presence.removeUser(classroomId, targetUserId);
-        this.publisher.removeUserFromClassroom(classroomId, targetUserId);
+        this.publisher.removeUserFromClassroom(classroom.id, targetUserId.toLowerCase());
+        await this.presence.removeUser(classroom.id, targetUserId.toLowerCase());
       }
       return updated;
     });

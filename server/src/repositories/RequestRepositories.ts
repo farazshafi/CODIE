@@ -21,7 +21,7 @@ export class RequestRepositories extends BaseRepository<IRequest> implements IRe
             statusChangedAt: new Date()
         };
 
-        return await this.model.findByIdAndUpdate(id, update, { new: true });
+        return await this.model.findOneAndUpdate({ _id: id, status: "pending" }, update, { new: true });
     }
 
 

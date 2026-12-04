@@ -11,9 +11,9 @@ export class InvitationController {
 
     createInvitation = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { senderId, reciverId, roomId } = req.body
+            const { reciverId, roomId } = req.body
 
-            await this._invitationService.createInvitation(senderId, reciverId, roomId)
+            await this._invitationService.createInvitation(req.user.id, reciverId, roomId)
 
             const response = new ApiResponse(HttpStatusCode.CREATED, null, "Invitation created successfully")
             res.status(response.statusCode).json(response)
@@ -24,7 +24,7 @@ export class InvitationController {
 
     getRecivedInvitation = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { userId } = req.params
+            const userId = req.user.id
 
             const recivedInvitation = await this._invitationService.getAllRecivedInvitationByUserId(userId)
 

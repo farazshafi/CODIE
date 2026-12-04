@@ -29,6 +29,9 @@ export class RequestEvents implements IEventHandler {
 
     private async _handleJoinRequest(data: RequestData, socket: Socket): Promise<void> {
         try {
+            const actorId = socket.data.userId as string;
+            if (!actorId || typeof data?.roomId !== "string") return;
+            data = { requestId: "", roomId: data.roomId, userId: actorId, userName: socket.data.userName };
             const result = await this._roomSocketService.handleJoinRequest(data);
             if ("error" in result) {
                 socket.emit("error", result.error);
@@ -52,11 +55,7 @@ export class RequestEvents implements IEventHandler {
                 this.io.to(`user:${result.ownerUserId}`).emit("notification-received", notificationPayload);
                 this.io.to(`user:${result.ownerUserId}`).emit("update-request", requestPayload);
             }
-            if (result.ownerSocketId) {
-                this.io.to(result.ownerSocketId).emit("approve-request", requestPayload);
-                this.io.to(result.ownerSocketId).emit("notification-received", notificationPayload);
-                this.io.to(result.ownerSocketId).emit("update-request", requestPayload);
-            }
+
 
             // Also emit to the room ID channel so editor page open by owner/collaborator receives realtime update
             if (data.roomId) {
@@ -78,13 +77,13 @@ export class RequestEvents implements IEventHandler {
 
     private async _handleApproveRequest(data: ApproveRequestData, socket: Socket): Promise<void> {
         try {
-            const userId = await this._userSocketRepository.getUserId(socket.id);
+            const userId = socket.data.userId as string;
             if (!userId) throw new Error("Unauthorized");
 
             const result = await this._roomSocketService.handleApproveUser({
                 ...data,
                 userId,
-            });
+            }, userId);
 
             if (result.error) {
                 socket.emit("error", result.error);
@@ -92,7 +91,6 @@ export class RequestEvents implements IEventHandler {
             }
 
             if (result.approvedUserId) {
-                const userSocketId = await this._userSocketRepository.getSocketId(result.approvedUserId);
                 const roomId = result.roomId;
 
                 // Notify approved user via user room & socket ID
@@ -105,16 +103,7 @@ export class RequestEvents implements IEventHandler {
                     action: "approved"
                 });
 
-                if (userSocketId) {
-                    this.io.to(userSocketId).emit("join-approved", {
-                        message: "Request accepted",
-                        roomId: roomId
-                    });
-                    this.io.to(userSocketId).emit("notification-received", {
-                        type: "request",
-                        action: "approved"
-                    });
-                }
+
 
                 socket.emit("update-request", "true");
 
@@ -140,10 +129,10 @@ export class RequestEvents implements IEventHandler {
 
     private async _handleReject(data: ApproveRequestData, socket: Socket): Promise<void> {
         try {
-            const userId = await this._userSocketRepository.getUserId(socket.id);
+            const userId = socket.data.userId as string;
             if (!userId) throw new Error("Unauthorized");
 
-            const result = await this._roomSocketService.handleRejectUser(data);
+            const result = await this._roomSocketService.handleRejectUser(data, userId);
 
             if (result.error) {
                 socket.emit("error", result.error);
@@ -151,7 +140,6 @@ export class RequestEvents implements IEventHandler {
             }
 
             if (result.rejectedUserId) {
-                const userSocketId = await this._userSocketRepository.getSocketId(result.rejectedUserId);
 
                 this.io.to(`user:${result.rejectedUserId}`).emit("join-rejected", {
                     message: "Request Rejected",
@@ -162,16 +150,7 @@ export class RequestEvents implements IEventHandler {
                     action: "rejected"
                 });
 
-                if (userSocketId) {
-                    this.io.to(userSocketId).emit("join-rejected", {
-                        message: "Request Rejected",
-                        roomId: result.roomId
-                    });
-                    this.io.to(userSocketId).emit("notification-received", {
-                        type: "request",
-                        action: "rejected"
-                    });
-                }
+
 
                 socket.emit("update-request", "true");
 

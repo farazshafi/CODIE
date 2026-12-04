@@ -3,7 +3,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Handshake, UserRoundPlus } from "lucide-react";
 import { useMutationHook } from "@/hooks/useMutationHook";
-import { enableCollabrationApi, getRoomByProjectIdApi } from "@/apis/roomApi";
+import { ensureProjectRoomApi, getRoomByProjectIdApi } from "@/apis/roomApi";
 import { useParams } from "next/navigation";
 import { useEditorStore } from "@/stores/editorStore";
 import { useUserStore } from "@/stores/userStore";
@@ -14,11 +14,16 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { setProjectCollaborationApi } from "@/apis/projectApi";
+import { flushProjectEdits } from "../_hooks/projectEditFlush";
 import InvitationModal from "./InvitationModal";
 import RoomRequests from "./RoomRequests";
 
 const CollaborationSection = () => {
-    const [isWantToCollab, setIsWantToCollab] = useState(false);
+    const [hasRoom, setHasRoom] = useState(false);
+    const [isChanging, setIsChanging] = useState(false);
+    const live = useEditorStore((state) => state.collaborationEnabled);
+    const paused = useEditorStore((state) => state.collaborationPaused);
     const [showInvitationModal, setShowInvitationModal] = useState(false);
     const [copyMessage, setCopyMessage] = useState("Click to copy");
     const [tooltipOpen, setTooltipOpen] = useState(false);
@@ -35,37 +40,31 @@ const CollaborationSection = () => {
     const params = useParams();
     const { id } = params;
 
-    const { mutate: enableCollab } = useMutationHook(enableCollabrationApi, {
-        onSuccess(res) {
-            setIsWantToCollab(true);
-            const createdRoomId = res?.data?.roomId || res?.data?.data?.roomId;
-            if (createdRoomId) {
-                setRoomId(createdRoomId);
-            }
-            setContributionEnabled(true);
-            toast.success("Enabled collaboration!");
-        },
-        onError(error) {
-            toast.error(error instanceof Error ? error.message : String(error));
-        },
-    });
-
     const { mutate: getRoomByProjectId } = useMutationHook(getRoomByProjectIdApi, {
         onSuccess(res) {
             setRoomId(res.data.roomId);
-            setIsWantToCollab(true);
+            setHasRoom(true);
             setOwnerIdInStore(res.data.owner);
-            setContributionEnabled(true);
+            setContributionEnabled(!paused);
         },
         onError() {
-            setIsWantToCollab(false);
+            setHasRoom(false);
             setContributionEnabled(false);
             setRoomId(null);
         },
     });
 
-    const handleCollaboration = () => {
-        enableCollab(id as string);
+    const handleCollaboration = async (enabled: boolean) => {
+        if (typeof id !== "string" || isChanging) return;
+        setIsChanging(true);
+        try {
+            await flushProjectEdits(id);
+            if (enabled && !hasRoom) await ensureProjectRoomApi(id);
+            await setProjectCollaborationApi({ projectId: id, enabled });
+            window.location.reload();
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not change collaboration");
+        } finally { setIsChanging(false); }
     };
 
     const handleInvitation = () => {
@@ -99,7 +98,7 @@ const CollaborationSection = () => {
         if (id) {
             getRoomByProjectId(id as string);
         }
-    }, [id, isWantToCollab]);
+    }, [id, paused]);
 
     useEffect(() => {
         if (!socket || !id) return;
@@ -113,7 +112,7 @@ const CollaborationSection = () => {
 
     return (
         <div className="flex flex-row items-center justify-between w-full md:w-auto md:justify-start gap-x-3">
-            {isWantToCollab ? (
+            {hasRoom && !paused ? (
                 <div className="flex flex-row items-center justify-between w-full md:w-auto md:justify-start gap-x-3">
                     <div className="flex p-2 px-3 rounded-md bg-tertiary border border-white/10">
                         <p className="text-sm text-white font-medium">
@@ -146,19 +145,22 @@ const CollaborationSection = () => {
                                 Invite
                             </Button>
                             <RoomRequests roomID={roomId as string} />
+                            {!live && <Button size="sm" disabled={isChanging} onClick={() => handleCollaboration(true)}>Enable live editing</Button>}
+                            <Button size="sm" disabled={isChanging} onClick={() => handleCollaboration(false)}>Disable collaboration</Button>
                         </div>
                     )}
                 </div>
-            ) : (
+            ) : user?.id && user.id === ownerId ? (
                 <Button
-                    onClick={handleCollaboration}
+                    disabled={isChanging}
+                    onClick={() => handleCollaboration(true)}
                     size="sm"
                     className="bg-gradient-to-r from-green-400 to-blue-500 hover:from-green-500 hover:to-blue-600 text-white shadow-lg shadow-green-500/20 transition-all active:scale-95"
                 >
                     <Handshake className="w-4 h-4 mr-2" />
                     Enable Collaboration
                 </Button>
-            )}
+            ) : null}
 
             {showInvitationModal && roomId && (
                 <InvitationModal hanldeModalClose={handleModalClose} roomId={roomId} />

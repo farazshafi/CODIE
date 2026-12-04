@@ -19,7 +19,6 @@ import {
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { useCodeEditorStore } from "@/stores/useCodeEditorStore";
 import { useMutationHook } from "@/hooks/useMutationHook";
 import { createProjectApi } from "@/apis/projectApi";
 import { toast } from "sonner";
@@ -53,7 +52,6 @@ export default function CreateProjectModal({
   refetchProject,
 }: CreateProjectModalProps) {
   const router = useRouter();
-  const { setLanguage } = useCodeEditorStore();
   const { socket } = useSocket()
   const user = useUserStore((state) => state.user);
   const setSubscription = useUserStore((state) => state.setSubscription)
@@ -82,8 +80,8 @@ export default function CreateProjectModal({
   });
 
   const handleCreate = () => {
-    if (!projectName.trim()) {
-      setError("Project name is required.");
+    if (projectName.trim().length < 3 || projectName.trim().length > 50) {
+      setError("Project name must be 3–50 characters.");
       setTimeout(() => setError(""), 3000);
       return;
     }
@@ -95,22 +93,20 @@ export default function CreateProjectModal({
     }
 
     mutate({
-      projectName,
+      projectName: projectName.trim(),
       projectLanguage: selectedLanguage,
       projectCode: LANGUAGE_CONFIG[selectedLanguage]?.defaultCode,
     });
   };
 
   const handleJoin = () => {
-    if (!user?.id || !roomId || !socket) {
+    if (!user?.id || !roomId.trim() || !socket?.connected) {
       toast.error("User or room ID is missing");
       return;
     }
     setIsJoinLoading(true);
     socket.emit("join-request", {
-      roomId,
-      userId: user.id,
-      userName: user.name,
+      roomId: roomId.trim().toLowerCase(),
     });
   };
 
@@ -160,10 +156,7 @@ export default function CreateProjectModal({
               value={projectName}
               onChange={(e) => setProjectName(e.target.value)}
             />
-            <Select onValueChange={(val) => {
-              setLanguage(val);
-              setSelectedLanguage(val);
-            }}>
+            <Select onValueChange={setSelectedLanguage}>
               <SelectTrigger className="bg-white text-black">
                 <SelectValue placeholder="Select Language" />
               </SelectTrigger>
@@ -192,7 +185,7 @@ export default function CreateProjectModal({
         {error && <p className="text-red-500">{error}</p>}
 
         <Button
-          disabled={language ? (!projectName || !selectedLanguage) : !roomId}
+          disabled={isLoading || isJoinLoading || (language ? (!projectName.trim() || !selectedLanguage) : !roomId.trim())}
           onClick={language ? handleCreate : handleJoin}
           className="mt-4 bg-green hover:bg-green-600 text-white"
         >

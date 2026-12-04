@@ -22,7 +22,7 @@ export class InvitationRepository extends BaseRepository<IInvitation> implements
             update.statusChangedAt = null;
         }
 
-        return await this.model.findByIdAndUpdate(invitationId, update, { new: true });
+        return await this.model.findOneAndUpdate({ _id: invitationId, status: "pending" }, update, { new: true });
 
     }
 

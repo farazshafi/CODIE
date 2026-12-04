@@ -14,6 +14,7 @@ export class MailService implements IMailService {
         try {
             response = await fetch("https://api.resend.com/emails", {
                 method: "POST",
+                signal: AbortSignal.timeout(8000),
                 headers: {
                     Authorization: `Bearer ${ENV.RESEND_API_KEY}`,
                     "Content-Type": "application/json",
@@ -27,8 +28,7 @@ export class MailService implements IMailService {
         }
 
         if (!response.ok) {
-            const responseBody = await response.text();
-            console.error(`Resend email request failed (${response.status}): ${responseBody}`);
+            console.error(`Resend email request failed (${response.status})`);
             throw new HttpError(502, "Failed to send email");
         }
     }

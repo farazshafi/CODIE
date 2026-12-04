@@ -1,5 +1,4 @@
 import { entitlements } from './EntitlementService';
-import ResetLinkModel, { IResetLink } from '../models/ResetLinkModel';
 import { ISubscription } from '../models/SubscriptionModel';
 import { IUser } from '../models/UserModel';
 import { IPaymentRepository } from '../repositories/interface/IPaymentRepository';
@@ -8,7 +7,7 @@ import { IUserRepository } from '../repositories/interface/IUserRepository';
 import { IUserSubscriptionRepository } from '../repositories/interface/IUserSubscriptionRepository';
 import { HttpError } from '../utils/HttpError';
 import { logger } from '../utils/logger';
-import { UserInput, GoogleAuthInput } from '../validation/userValidation';
+import { verifyFirebaseGoogle } from "../utils/firebaseGoogle";
 import { IUserService } from './interface/IUserService';
 import { ObjectId } from 'mongodb';
 
@@ -21,82 +20,60 @@ export class UserService implements IUserService {
 
     ) { }
 
-    async createUser(data: UserInput): Promise<IUser> {
-        const existingUser = await this._userRepository.findByEmail(data.email);
-        if (existingUser) {
-            throw new HttpError(409, "User already exists");
+
+    private async initializeAccount(user: IUser) {
+        try { await entitlements.current(user.id); }
+        catch { logger.warn({ userId: user.id }, "Could not initialize account entitlements"); }
+        return user;
+    }
+
+    async createVerifiedUser(data: { name: string; email: string; passwordHash: string }): Promise<IUser> {
+        try { return await this.initializeAccount(await this._userRepository.createWithPasswordHash(data)); }
+        catch (error) {
+            if (error?.code === 11000) throw new HttpError(409, "Registration could not be completed. Try signing in.");
+            throw error;
         }
-
-        const user = await this._userRepository.create({
-            ...data,
-            password: data.password
-        });
-
-        await entitlements.current(user.id);
-        return user
     }
 
     async findUserByEmail(email: string): Promise<IUser> {
         return this._userRepository.findByEmail(email);
     }
 
-    async handleGoogleAuth(data: GoogleAuthInput): Promise<IUser> {
-        let user = await this._userRepository.findByGoogleId(data.googleId);
-
+    async googleUser(identity: Awaited<ReturnType<typeof verifyFirebaseGoogle>>, register: boolean): Promise<IUser> {
+        const { subject, uid, email, name, avatarUrl } = identity;
+        const repo = this._userRepository;
+        const unavailable = () => new HttpError(409, "Google sign-in is not available for this account. Use your original sign-in method.");
+        let user = await repo.findOne({ googleSubject: subject });
         if (!user) {
-            // Check if email exists but not with google auth
-            user = await this._userRepository.findByEmail(data.email);
-            if (user && !user.googleId) {
-                throw new HttpError(409, "Email already registered with password");
+            const legacy = await repo.findByEmail(email);
+            try {
+                if (legacy) {
+                    if (legacy.googleId !== uid || legacy.googleSubject || legacy.password || legacy.isAdmin || legacy.isBlocked) throw unavailable();
+                    user = await repo.findOneAndUpdate({
+                        _id: legacy._id, googleId: uid, googleSubject: null, isAdmin: false, isBlocked: false, password: null,
+                    }, { googleSubject: subject });
+                    user ??= await repo.findOne({ googleSubject: subject });
+                } else if (register) {
+                    user = await this.initializeAccount(await repo.create({
+                        email, name, avatarUrl, googleId: uid, googleSubject: subject, isAdmin: false, isBlocked: false,
+                    }));
+                }
+            } catch (error) {
+                if (error?.code !== 11000) throw error;
+                user = await repo.findOne({ googleSubject: subject });
             }
-
-            user = await this._userRepository.create({
-                name: data.name,
-                email: data.email,
-                googleId: data.googleId,
-                avatarUrl: data.avatarUrl,
-                isAdmin: data.isAdmin ?? false,
-                isBlocked: data.isBlocked ?? false
-            });
         }
-
-        await entitlements.current(user.id);
+        if (!user || user.isAdmin) throw unavailable();
+        if (user.isBlocked) throw new HttpError(403, "User is blocked");
         return user;
     }
 
-    async savePasswordResetToken(email: string, hashedToken: string, expireDate: Date): Promise<IResetLink> {
-        try {
-            return await ResetLinkModel.create({
-                email,
-                tokenHash: hashedToken,
-                expiresAt: expireDate
-            });
-        } catch (error) {
-            console.log("Failed to save password reset token", error)
-            throw new HttpError(500, "Failed to save password reset token")
-        }
+    async issuePasswordReset(userId: string, hash: string, expiresAt: Date) {
+        await this._userRepository.issuePasswordReset(userId, hash, expiresAt);
     }
 
-    async findResetToken(tokenHash: string, email: string): Promise<IResetLink> {
-        try {
-            return await ResetLinkModel.findOne({ tokenHash, email });
-        } catch (err) {
-            console.log("Errro while getting token", err)
-            throw new HttpError(404, "Reset Token Not Found")
-        }
-    }
-
-    async updateUserPassword(email: string, password: string): Promise<void> {
-        try {
-            await this._userRepository.findByEmailAndUpdate(email, { password })
-        } catch (error) {
-            console.log("Error while updating password", error)
-            throw new HttpError(500, "Error while updating Password!")
-        }
-    }
-
-    async deleteResetToken(email: string): Promise<void> {
-        await ResetLinkModel.deleteOne({ email })
+    async resetPassword(email: string, hash: string, password: string) {
+        return this._userRepository.resetPassword(email, hash, password);
     }
 
     async searchAllUsers(email: string, userId: string): Promise<IUser[]> {

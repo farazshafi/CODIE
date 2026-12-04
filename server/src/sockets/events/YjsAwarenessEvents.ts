@@ -100,7 +100,7 @@ export class YjsAwarenessEvents implements IEventHandler {
     }
 
     private getJoinedProject(data: AwarenessEvent, socket: Socket): string | null {
-        if (!data || typeof data.projectId !== "string" || data.projectId !== socket.data.projectId) return null;
+        if (!data || typeof data.projectId !== "string" || data.projectId !== socket.data.projectId || !socket.rooms.has(data.projectId)) return null;
         return data.projectId;
     }
 

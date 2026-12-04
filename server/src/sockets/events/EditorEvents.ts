@@ -1,3 +1,4 @@
+import { withProjectLock } from "../../services/projectLock";
 import { Socket } from 'socket.io';
 import { IEventHandler } from './EventHandler';
 import { IEditorService } from '../services/interface/IEditorService';
@@ -16,17 +17,20 @@ const CURSORS_PER_SECOND = 20;
 
 export class EditorEvents implements IEventHandler {
     constructor(
-        private readonly editorService: IEditorService
+        private readonly editorService: IEditorService,
+        private readonly lockProject = withProjectLock
     ) { }
 
     public register(socket: Socket): void {
-        socket.on('join-project', (data: JoinProjectData, acknowledge?: (result: ProjectJoinAck) => void) =>
-            this.runSafely(
+        let transition = Promise.resolve();
+        socket.on('join-project', (data: JoinProjectData, acknowledge?: (result: ProjectJoinAck) => void) => {
+            transition = transition.then(() => this.runSafely(
                 socket,
                 () => this.handleJoinProject(data, socket, acknowledge),
                 () => acknowledge?.({ ok: false, error: 'Could not join this project' }),
             ));
-        socket.on('leave-project', () => this.runSafely(socket, () => this.handleLeaveProject(socket)));
+        });
+        socket.on('leave-project', () => { transition = transition.then(() => this.runSafely(socket, () => this.handleLeaveProject(socket))); });
         socket.on('code-delta', (data: CodeDeltaData) => this.runSafely(socket, () => this.handleCodeDelta(data, socket)));
         socket.on('cursor-update', (data: CursorUpdateData) => this.runSafely(socket, () => this.handleCursorUpdate(data, socket)));
         socket.on('cursor-remove', () => {
@@ -49,6 +53,7 @@ export class EditorEvents implements IEventHandler {
             return;
         }
 
+        await this.lockProject(projectId, async () => {
         const role = await this.editorService.getProjectRole(projectId, userId);
         if (!role) {
             socket.emit('collaboration-error', { message: 'You do not have access to this project' });
@@ -56,6 +61,11 @@ export class EditorEvents implements IEventHandler {
             return;
         }
 
+        if (!socket.connected) return;
+        if (socket.data.projectId === projectId && socket.rooms.has(projectId)) {
+            acknowledge?.({ ok: true, role });
+            return;
+        }
         if (socket.data.projectId && socket.data.projectId !== projectId) {
             await this.handleLeaveProject(socket);
         }
@@ -63,7 +73,8 @@ export class EditorEvents implements IEventHandler {
         await this.editorService.cacheProjectRole(projectId, userId, role);
         const userName = (socket.data.userName as string) || 'User';
         const onlineUsers = await this.editorService.joinRoom(projectId, userId, socket.id);
-        socket.join(projectId);
+        if (!socket.connected) { await this.editorService.leaveRoom(projectId, userId, socket.id); return; }
+        await socket.join(projectId);
         socket.data.projectId = projectId;
         socket.data.projectRole = role;
 
@@ -81,6 +92,7 @@ export class EditorEvents implements IEventHandler {
         socket.to(projectId).emit('online-users', onlineUsers);
         socket.to(projectId).emit('user-joined', { message: `${userName} joined` });
         acknowledge?.({ ok: true, role });
+        });
     }
 
     private async handleLeaveProject(socket: Socket): Promise<void> {
@@ -102,7 +114,7 @@ export class EditorEvents implements IEventHandler {
     private async handleCodeDelta(data: CodeDeltaData, socket: Socket): Promise<void> {
         const projectId = socket.data.projectId as string | undefined;
         const userId = socket.data.userId as string | undefined;
-        if (!projectId || !userId || data?.projectId !== projectId) return;
+        if (!projectId || !userId || data?.projectId !== projectId || !socket.rooms.has(projectId)) return;
         if (await this.editorService.isCollaborationEnabled(projectId)) {
             socket.emit('collaboration-error', { message: 'This project uses Yjs updates; legacy code deltas are disabled.' });
             return;
@@ -170,8 +182,8 @@ export class EditorEvents implements IEventHandler {
         return state.count <= limit;
     }
 
-    private runSafely(socket: Socket, handler: () => Promise<void>, onFailure?: () => void): void {
-        void handler().catch(error => {
+    private runSafely(socket: Socket, handler: () => Promise<void>, onFailure?: () => void): Promise<void> {
+        return handler().catch(error => {
             logger.error({ err: error, socketId: socket.id }, 'Collaboration socket event failed');
             onFailure?.();
             socket.emit('collaboration-error', { message: 'Could not process the collaboration update' });

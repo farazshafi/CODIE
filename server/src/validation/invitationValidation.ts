@@ -2,7 +2,6 @@ import { z } from "zod";
 
 
 export const createInvitationValidation = z.object({
-    roomId: z.string(),
-    senderId: z.string(),
-    reciverId: z.string()
+    roomId: z.string().regex(/^[a-f0-9]{8}$/i),
+    reciverId: z.string().regex(/^[a-f0-9]{24}$/i)
 })

@@ -1,17 +1,21 @@
 import {entitlements} from './EntitlementService';
-import {withClassroomLock} from './classroomLock';
+import { withProjectLock } from "./projectLock";
+import { requireProjectAccess } from "./projectAccess";
+import { loadProjectDocument } from "./projectDocument";
+import { RoomModel } from "../models/RoomModel";
+import { MessageModel } from "../models/MessageModel";
+import { RequestModel } from "../models/RequestModel";
+import { InvitationModel } from "../models/InvitationModel";
+import { SocketEventPublisher } from "../sockets/SocketEventPublisher";
 import mongoose from 'mongoose';
 import { IProjectRepository } from '../repositories/interface/IProjectRepository';
 import { CreateProjectType } from '../types/projectType';
 import { HttpError } from '../utils/HttpError';
 import { IProjectService } from './interface/IProjectService';
-import { IProject } from '../models/ProjectModel';
+import { IProject, ProjectModel } from '../models/ProjectModel';
 import * as Y from 'yjs';
 import { CollaborationSnapshotModel } from '../models/CollaborationSnapshotModel';
 import { CollaborationUpdateModel } from '../models/CollaborationUpdateModel';
-import { IRoomRepository } from '../repositories/interface/IRoomRepository';
-import { ISubscriptionRepository } from '../repositories/interface/ISubscriptionRepository';
-import { IUserSubscriptionRepository } from '../repositories/interface/IUserSubscriptionRepository';
 import { IRoomService } from './interface/IRoomService';
 import redis from '../config/redis';
 import { IDiscoverRepository } from '../repositories/interface/IDiscoverRepository';
@@ -20,15 +24,13 @@ import { logger } from '../utils/logger';
 export class ProjectService implements IProjectService {
     constructor(
         private readonly _projectRepository: IProjectRepository,
-        private readonly _roomRepository: IRoomRepository,
-        private readonly _subscriptionRepository: ISubscriptionRepository,
-        private readonly _userSubscriptionRepository: IUserSubscriptionRepository,
         private readonly _roomService: IRoomService,
         private readonly _discoverRepository: IDiscoverRepository,
+        private readonly events: SocketEventPublisher,
     ) { }
 
     async createProject(data: CreateProjectType): Promise<IProject> {
-        return withClassroomLock("projects:"+String(data.userId),async()=>{
+        return withProjectLock("create:"+String(data.userId),async()=>{
         try {
             const isExist = await this._projectRepository.isProjectNameExists({
                 userId: data.userId,
@@ -42,7 +44,7 @@ export class ProjectService implements IProjectService {
 
             // make sure he wont create project more than (x) given in plan, and store owner plan id
             const {plan}=await entitlements.current(String(data.userId));
-            const totalProjects = (await this._projectRepository.find({ userId: data.userId })).length
+            const totalProjects = await this._projectRepository.count({ userId: data.userId })
             if (totalProjects >= plan.maxProjects) {
                 throw new HttpError(400, "You have reached the maximum number of projects, Upgrade your plan.");
             }
@@ -56,7 +58,8 @@ export class ProjectService implements IProjectService {
             if (error instanceof HttpError) {
                 throw error;
             }
-            throw new HttpError(400, "Project name already exists for this language.");
+            if ((error as { code?: number }).code === 11000) throw new HttpError(409, "Project name already exists for this language");
+            throw error;
         }
         });
     }
@@ -130,90 +133,77 @@ export class ProjectService implements IProjectService {
         return project;
     }
 
-    async saveCode(id: string, updatedCode: string): Promise<IProject> {
-        try {
-            const project = await this._projectRepository.findById(id);
-            if (project) {
-                if (project.collaborationEnabled) throw new HttpError(409, "This project uses collaborative persistence. Save through the collaboration connection.");
-                return await this._projectRepository.updateCode(project.id, updatedCode);
-            } else {
-                throw new HttpError(404, "Project not found");
-            }
-        } catch (err) {
-            console.log("Error saving code", err);
-            if (err instanceof HttpError) {
-                throw err;
-            }
-            throw new HttpError(500, "Failed to save code. Please try again.");
-        }
+    async saveCode(id: string, updatedCode: string, actorId: string): Promise<IProject> {
+        return withProjectLock(id, async () => {
+            await requireProjectAccess(id, actorId, "editor");
+            const project = await this.getProjectById(id);
+            if (project.collaborationEnabled) throw new HttpError(409, "Use collaborative saving for this project");
+            return this._projectRepository.updateCode(id, updatedCode);
+        });
     }
 
-    async setCollaborationEnabled(id: string, enabled: boolean): Promise<IProject> {
-        const current = await this._projectRepository.findById(id);
-        if (!current) throw new HttpError(404, "Project not found");
-        if (!enabled && current.collaborationEnabled) {
-            // Stop new Yjs writes first, then allow the one-second persistence batches to land
-            // before materializing the durable document for the legacy editor/save path.
-            await this._projectRepository.setCollaborationEnabled(id, false);
-            await redis.del(`project:${id}:collaboration-enabled`);
-            await new Promise(resolve => setTimeout(resolve, 1100));
-            const doc = new Y.Doc();
-            const snapshot = await CollaborationSnapshotModel.findOne({ projectId: id }).lean();
-            if (snapshot?.state) Y.applyUpdate(doc, new Uint8Array(snapshot.state));
-            else if (current.projectCode) doc.getText("code").insert(0, current.projectCode);
-            const query = snapshot?.throughAt ? { projectId: id, createdAt: { $gt: snapshot.throughAt } } : { projectId: id };
-            const updates = await CollaborationUpdateModel.find(query).sort({ createdAt: 1, _id: 1 }).lean();
-            for (const row of updates) Y.applyUpdate(doc, new Uint8Array(row.update));
-            await this._projectRepository.updateCode(id, doc.getText("code").toString());
-            doc.destroy();
-            return (await this._projectRepository.findById(id))!;
-        }
-        const project = await this._projectRepository.setCollaborationEnabled(id, enabled);
-        if (!project) throw new HttpError(404, "Project not found");
-        await redis.del(`project:${id}:collaboration-enabled`);
-        return project;
+    async setCollaborationEnabled(id: string, enabled: boolean, actorId: string): Promise<IProject> {
+        return withProjectLock(id, async () => {
+            await requireProjectAccess(id, actorId, "owner");
+            const project = await this.getProjectById(id);
+            if (Boolean(project.collaborationEnabled) === enabled && !(!enabled && !project.collaborationPaused)) return project;
+            if (enabled && process.env.YJS_COLLABORATION_ENABLED?.toLowerCase() !== "true") {
+                throw new HttpError(503, "Live collaboration is unavailable on this server");
+            }
+            const { doc } = await loadProjectDocument(id, project.projectCode);
+            const code = doc.getText("code");
+            if (enabled && code.toString() !== project.projectCode) {
+                doc.transact(() => { code.delete(0, code.length); code.insert(0, project.projectCode); });
+            }
+            const session = await mongoose.startSession();
+            try {
+                await session.withTransaction(async () => {
+                    await CollaborationSnapshotModel.updateOne({ projectId: id }, {
+                        state: Buffer.from(Y.encodeStateAsUpdate(doc)), throughAt: new Date(),
+                    }, { upsert: true, session });
+                    await CollaborationUpdateModel.deleteMany({ projectId: id }, { session });
+                    await ProjectModel.updateOne({ _id: id }, { $set: {
+                        collaborationEnabled: enabled,
+                        collaborationPaused: !enabled,
+                        ...(!enabled && project.collaborationEnabled ? { projectCode: code.toString() } : {}),
+                    } }, { session });
+                });
+            } finally {
+                doc.destroy();
+                await session.endSession();
+            }
+            await redis.del("project:" + id + ":collaboration-enabled", "project:" + id + ":roles", "huddle:" + id);
+            await redis.publish("collab:project-reset:" + id, "");
+            this.events.resetProjectRoom(id, "project:mode-changed", enabled);
+            return this.getProjectById(id);
+        });
     }
 
-    async deleteProject(projectId: string): Promise<{ message: string }> {
-        const project = await this._projectRepository.findById(projectId);
-        if (!project) {
-            throw new HttpError(404, "Project not found.");
-        }
-
-        const session = await mongoose.startSession();
-        session.startTransaction();
-        try {
-            const room = await this._roomRepository.getRoomByProjectId(projectId);
-            if (room) {
-                const isRoomDeleted = await this._roomRepository.delete(room._id as string, session);
-                if (!isRoomDeleted) {
-                    throw new HttpError(500, `Failed to delete room with ID: ${room._id} for project ID: ${projectId}`);
-                }
-            }
-
-            const snippet = await this._discoverRepository.findOne({ projectId });
-            if (snippet) {
-                await this._discoverRepository.deleteOne({ projectId }, session);
-            }
-
-            const isProjectDeleted = await this._projectRepository.delete(projectId, session);
-            if (!isProjectDeleted) {
-                throw new HttpError(500, "Failed to delete the project.");
-            }
-
-            await session.commitTransaction();
-        } catch (error) {
-            await session.abortTransaction();
-            session.endSession();
-            if (error instanceof HttpError) {
-                throw error;
-            }
-            throw new HttpError(500, "Transaction failed. All changes rolled back.");
-        }
-        session.endSession();
-
-
-        return { message: "Project and associated room deleted successfully." };
+    async deleteProject(projectId: string, actorId: string): Promise<{ message: string }> {
+        return withProjectLock(projectId, async () => {
+            await requireProjectAccess(projectId, actorId, "owner");
+            const session = await mongoose.startSession();
+            try {
+                await session.withTransaction(async () => {
+                    const rooms = await RoomModel.find({ projectId }).select("roomId").session(session).lean();
+                    const roomIds = rooms.map(room => room.roomId);
+                    if (roomIds.length) {
+                        await MessageModel.deleteMany({ roomId: { $in: roomIds } }, { session });
+                        await RequestModel.deleteMany({ roomId: { $in: roomIds } }, { session });
+                        await InvitationModel.deleteMany({ roomId: { $in: roomIds } }, { session });
+                        await RoomModel.deleteMany({ projectId }, { session });
+                    }
+                    await CollaborationUpdateModel.deleteMany({ projectId }, { session });
+                    await CollaborationSnapshotModel.deleteMany({ projectId }, { session });
+                    await this._discoverRepository.deleteOne({ projectId }, session);
+                    if (!await this._projectRepository.delete(projectId, session)) throw new HttpError(404, "Project not found");
+                });
+            } finally { await session.endSession(); }
+            this.events.resetProjectRoom(projectId, "project:deleted");
+            await redis.del("project:" + projectId + ":collaboration-enabled", "project:" + projectId + ":roles", "huddle:" + projectId, "room:" + projectId + ":users");
+            await redis.publish("collab:project-reset:" + projectId, "");
+            return { message: "Project and associated room deleted successfully." };
+        });
     }
 
     async getSavedCode(id: string): Promise<IProject> {

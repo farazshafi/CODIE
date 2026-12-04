@@ -1,3 +1,5 @@
+import { withProjectLock } from "../services/projectLock";
+import { requireProjectAccess, requireRoomAccess } from "../services/projectAccess";
 import { NextFunction, Request, Response } from "express";
 import { IRoomService } from "../services/interface/IRoomService";
 import { HttpStatusCode } from "../utils/httpStatusCodes";
@@ -33,6 +35,7 @@ export class RoomController {
     getRoomByProjectId = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
         try {
             const { projectId } = req.params;
+            await requireProjectAccess(projectId, req.user.id);
             const room = await this._roomService.getRoomByProjectId(projectId);
 
             if (!room) {
@@ -51,6 +54,7 @@ export class RoomController {
     getContributers = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
         try {
             const { projectId } = req.params;
+            await requireProjectAccess(projectId, req.user.id);
             const room = await this._roomService.getRoomByProjectId(projectId);
 
             if (!room) {
@@ -70,10 +74,12 @@ export class RoomController {
         try {
             const { roomId, userId, role } = req.body;
 
-            const room = await this._roomService.updateCollabratorRole(roomId, userId, role, req.user.id);
-            const projectId = room.projectId.toString();
-            await this._editorService.refreshProjectRole(projectId, userId);
-            this._socketEventPublisher.publishPermissionChange(projectId, userId, role);
+            const { projectId } = await requireRoomAccess(roomId, req.user.id, "owner");
+            await withProjectLock(projectId, async () => {
+                await this._roomService.updateCollabratorRole(roomId, userId, role, req.user.id);
+                await this._editorService.refreshProjectRole(projectId, userId);
+                this._socketEventPublisher.publishPermissionChange(projectId, userId, role);
+            });
 
             const response = new ApiResponse(HttpStatusCode.OK, null, "Role updated successfully");
             res.status(response.statusCode).json(response);
@@ -99,9 +105,11 @@ export class RoomController {
         try {
             const { userId, projectId } = req.body;
 
-            await this._roomService.removeContributer(userId, projectId, req.user.id);
-            await this._editorService.removeUserFromRoom(projectId, userId);
-            this._socketEventPublisher.publishPermissionChange(projectId, userId, null);
+            await withProjectLock(projectId, async () => {
+                await this._roomService.removeContributer(userId, projectId, req.user.id);
+                this._socketEventPublisher.publishPermissionChange(projectId, userId, null);
+                await this._editorService.removeUserFromRoom(projectId, userId);
+            });
 
             const response = new ApiResponse(HttpStatusCode.OK, null, "User removed successfully");
             res.status(response.statusCode).json(response);

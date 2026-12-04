@@ -1,7 +1,6 @@
 const DEFAULT_ORIGINS = [
   "https://codiehub.online",
-  "http://localhost:3000",
-  "http://localhost",
+  ...(process.env.NODE_ENV === "production" ? [] : ["http://localhost:3000", "http://localhost"]),
 ];
 
 const sanitizeOrigin = (value: string) => value.trim().replace(/\/+$/, "");

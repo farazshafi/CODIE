@@ -5,8 +5,8 @@ import { ApproveInvitationResult, ApproveRequestData, ApproveUserResult, RejectU
 
 export interface IRoomSocketService {
     handleJoinRequest(data: RequestData): Promise<{ requestId: string, ownerSocketId: string, ownerUserId?: string } | { error: string }>;
-    handleApproveUser(data: ApproveRequestData): Promise<ApproveUserResult>;
-    handleRejectUser(data: { requestId: string }): Promise<RejectUserResult>;
-    handleApproveInvitation(data: { invitationId: string, roomId: string }): Promise<ApproveInvitationResult>
-    handleRejectInvitation(data: { invitationId: string }): Promise<ApproveInvitationResult>
+    handleApproveUser(data: ApproveRequestData, actorId: string): Promise<ApproveUserResult>;
+    handleRejectUser(data: { requestId: string }, actorId: string): Promise<RejectUserResult>;
+    handleApproveInvitation(data: { invitationId: string, roomId: string }, actorId: string): Promise<ApproveInvitationResult>
+    handleRejectInvitation(data: { invitationId: string }, actorId: string): Promise<ApproveInvitationResult>
 }

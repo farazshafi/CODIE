@@ -4,6 +4,7 @@ import { examWorkspaceService } from "./container";
 import http from 'http';
 import app from './app';
 import { ENV } from './config/env';
+import { validateAuthEnvironment } from './config/authEnv';
 import connectDB from './db';
 import { SocketManager } from './sockets/SocketManager';
 import { logger } from './utils/logger';
@@ -14,6 +15,7 @@ const shouldRunBackgroundJobs = String(process.env.RUN_BACKGROUND_JOBS).toLowerC
 const startServer = async () => {
     try {
         if(process.env.NODE_ENV==='production'&&!process.env.PISTON_API_KEY)throw new Error('Set PISTON_API_KEY on the backend and execution engine');
+        validateAuthEnvironment();
         await connectDB();
         await migrateSubscriptions();
 
@@ -50,7 +52,7 @@ const startServer = async () => {
         });
 
     } catch (error) {
-        logger.error({ err: error }, "MongoDB connection failed:");
+        logger.error({ err: error }, "Server startup failed:");
         process.exit(1);
     }
 };

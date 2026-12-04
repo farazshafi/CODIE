@@ -1,4 +1,4 @@
-import mongoose, { Schema, Document } from "mongoose";
+import mongoose, { Schema, Document, Model } from "mongoose";
 
 // interface
 export interface IMessageBase {
@@ -21,5 +21,7 @@ const messageSchema: Schema = new mongoose.Schema({
     senderRole: { type: String, enum: ['owner', 'editor', 'viewer'], required: true },
 }, { timestamps: true });
 
+messageSchema.index({ roomId: 1, createdAt: -1, _id: -1 });
+
 // model
-export const MessageModel = mongoose.models.Messages || mongoose.model<IMessage>("Messages", messageSchema)
+export const MessageModel: Model<IMessage> = mongoose.models.Messages || mongoose.model<IMessage>("Messages", messageSchema)

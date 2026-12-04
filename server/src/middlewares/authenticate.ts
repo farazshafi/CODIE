@@ -1,34 +1,15 @@
-import jwt from "jsonwebtoken"
-import { ENV } from "../config/env"
-import { Request, Response, NextFunction } from "express"
-import redis from "../config/redis"
-import { HttpStatusCode } from "../utils/httpStatusCodes"
+import { RequestHandler } from "express";
+import { authenticateSession } from "../services/UserSessions";
+import { HttpError } from "../utils/HttpError";
 
-export const authenticate = async (req: Request, res: Response, next: NextFunction) => {
-    const authHeader = req.headers.authorization
-    
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-        res.status(HttpStatusCode.UNAUTHORIZED).json({ message: "Unauthorized" })
-        return
-    }
-
-    const token = authHeader.split(" ")[1]
-
+export const authenticate: RequestHandler = async (req, res, next) => {
+    const match = /^Bearer ([^ ]+)$/i.exec(req.get("Authorization") || "");
+    if (!match) { res.status(401).json({ message: "Unauthorized" }); return; }
     try {
-        const decoded = jwt.verify(token, ENV.ACCESS_TOKEN_SECRET)
-
-        const isTokenBlacklisted = await redis.get(`blacklist:${token}`)
-        if (isTokenBlacklisted) {
-            res.status(HttpStatusCode.UNAUTHORIZED).json({ message: "Token is blacklisted" });
-            return
-        }
-        req.user = decoded
-        next()
+        req.user = await authenticateSession(match[1]);
+        next();
     } catch (error) {
-        if (error instanceof Error) {
-            res.status(HttpStatusCode.UNAUTHORIZED).json({ message: error.message });
-        } else {
-            res.status(HttpStatusCode.UNAUTHORIZED).json({ message: "Invalid or expired Token" });
-        }
+        if (error instanceof HttpError) next(error);
+        else next(new HttpError(503, "Authentication temporarily unavailable"));
     }
-}
+};

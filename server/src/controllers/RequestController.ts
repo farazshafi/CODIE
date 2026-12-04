@@ -1,3 +1,4 @@
+import { requireRoomAccess } from "../services/projectAccess";
 import { Request, Response, NextFunction } from "express";
 import { IRequestService } from "../services/interface/IRequestService";
 import { HttpStatusCode } from "../utils/httpStatusCodes";
@@ -9,7 +10,7 @@ export class RequestController {
 
     getAllSendedReq = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { id } = req.params
+            const id = req.user.id
             const data = await this._requestService.getAllSendedRequest(id)
             const response = new ApiResponse(HttpStatusCode.OK, data, "Found all Sended request")
             res.status(response.statusCode).json(response)
@@ -20,7 +21,7 @@ export class RequestController {
 
     getAllRecivedRequest = async (req: Request, res: Response, next: NextFunction) => {
         try {
-            const { id } = req.params
+            const id = req.user.id
             const data = await this._requestService.getAllRecivedRequest(id)
             const response = new ApiResponse(HttpStatusCode.OK, data, "Found all recived request")
             res.status(response.statusCode).json(response)
@@ -32,6 +33,7 @@ export class RequestController {
     getRequetsByRoom = async (req: Request, res: Response, next: NextFunction) => {
         try {
             const { roomId } = req.params;
+            await requireRoomAccess(roomId, req.user.id, "owner");
             const data = await this._requestService.getAllRequetByRoomId(roomId);
 
             const formattedData = data.map((request) => {

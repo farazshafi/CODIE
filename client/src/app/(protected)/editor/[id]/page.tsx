@@ -1,10 +1,10 @@
 "use client"
 import React, { useEffect, useState } from "react"
 import Split from "react-split"
-import { useCodeEditorStore, getExecutionResult, warmupPistonEngine } from "@/stores/useCodeEditorStore"
+import { useCodeEditorStore, warmupPistonEngine } from "@/stores/useCodeEditorStore"
 import Header from "../_component/Header"
 import { useEditorStore } from "@/stores/editorStore"
-import { useParams } from "next/navigation"
+import { useParams, useRouter } from "next/navigation"
 import ChatArea from "../_component/ChatArea"
 import { useSocket } from "@/context/SocketContext"
 import { useUserStore } from "@/stores/userStore"
@@ -23,30 +23,18 @@ const EditorContent = () => {
 
     const { id } = useParams()
     const setProjectId = useEditorStore((state) => state.setProjectId)
-    const setRoomId = useEditorStore((state) => state.setRoomId)
-    const setContributionEnabled = useEditorStore((state) => state.setContributionEnabled)
     const userRole = useEditorStore((state) => state.userRole)
-    const { runCode } = useCodeEditorStore()
+    const runCode = useCodeEditorStore(state => state.runCode)
+    const router = useRouter()
     const [chatSupport, setChatSupport] = useState({
         text: false,
         voice: false
     })
 
     const { socket } = useSocket()
-    const projectId = useEditorStore((state) => state.projectId)
     const user = useUserStore((state) => state.user)
 
     const { isInHuddle } = useWebRTCContext()
-
-    const handleReset = () => {
-        // handle reset logic
-    }
-
-    const handleRun = async () => {
-        await runCode()
-        const result = getExecutionResult()
-        console.log("code execution result: ", result)
-    }
 
     useEffect(() => {
         setProjectId(id as string)
@@ -56,18 +44,36 @@ const EditorContent = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id])
 
-    useEffect(() => {
-        if (!socket || !projectId || !user) return
+    useEffect(() => () => {
+        const state = useEditorStore.getState();
+        if (state.projectId === id) useEditorStore.setState({
+            projectId: null, roomId: null, isContributionEnabled: false, userRole: null, ownerId: null,
+            collaborationEnabled: false, collaborationPaused: false,
+        });
+    }, [id]);
 
+    useEffect(() => {
+        if (!socket) return;
+        const removed = (data: { projectId: string; role: string | null }) => {
+            if (data.projectId === id && data.role === null) router.replace("/dashboard");
+        };
+        const deleted = (data: { projectId: string }) => {
+            if (data.projectId === id) router.replace("/dashboard");
+        };
+        const modeChanged = (data: { projectId: string; enabled: boolean }) => {
+            if (data.projectId !== id) return;
+            if (!data.enabled && useEditorStore.getState().userRole !== "owner") router.replace("/dashboard");
+            else window.location.reload();
+        };
+        socket.on("collaboration-permission-changed", removed);
+        socket.on("project:deleted", deleted);
+        socket.on("project:mode-changed", modeChanged);
         return () => {
-            socket.emit("leave-project")
-            setProjectId(null)
-            setRoomId(null)
-            setContributionEnabled(false)
-            localStorage.removeItem("editor-store")
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [])
+            socket.off("collaboration-permission-changed", removed);
+            socket.off("project:deleted", deleted);
+            socket.off("project:mode-changed", modeChanged);
+        };
+    }, [socket, id, router]);
 
     // Listen for incoming chat messages to trigger notification beam when chat is closed or inactive
     useEffect(() => {
@@ -128,7 +134,7 @@ const EditorContent = () => {
                             gutterSize={showSidebar ? 10 : 0}
                             className="flex flex-col h-full w-full"
                         >
-                            <ConsolePanel id={id as string} onRun={handleRun} />
+                            <ConsolePanel id={id as string} onRun={runCode} />
                             <div className={showSidebar ? "h-full w-full" : "hidden"}>
                                 <OutputPanel />
                             </div>
@@ -198,6 +204,7 @@ const EditorContent = () => {
 }
 
 const Page = () => {
+    const { id } = useParams()
     const [isMobile, setIsMobile] = useState(false)
 
     useEffect(() => {
@@ -214,7 +221,7 @@ const Page = () => {
     }
 
     return (
-        <WebRTCProvider>
+        <WebRTCProvider key={String(id)}>
             <OnlineUsersProvider>
                 <EditorContent />
             </OnlineUsersProvider>

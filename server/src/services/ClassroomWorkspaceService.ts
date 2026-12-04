@@ -95,12 +95,16 @@ export class ClassroomWorkspaceService {
 
   async savePractice(classroomId: string, userId: string, code: string) {
     if (Buffer.byteLength(code, "utf8") > 48 * 1024) throw new HttpError(413, "Practice code is too large to save");
-    const { classroom } = await this.requirePracticeOwner(classroomId, userId);
-    if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms have read-only practice workspaces");
-    const state = await this.getPractice(classroomId, userId);
-    if (state.classroomStatus !== "active") throw new HttpError(409, "Ended classrooms have read-only practice workspaces");
-    await this.documents.replaceClassroomCode(state.workspace.documentId, code);
-    return { saved: true };
+    return this.lock(classroomId, async () => {
+      const { classroom } = await this.requirePracticeOwner(classroomId, userId);
+      if (classroom.status !== "active" || (classroom.expiresAt && classroom.expiresAt.getTime() <= Date.now())) {
+        throw new HttpError(409, "Ended classrooms have read-only practice workspaces");
+      }
+      const { workspace } = await this.getPractice(classroomId, userId);
+      await this.documents.syncClassroomDocument(workspace.documentId, normalizeLanguage(workspace.language));
+      await this.documents.replaceClassroomCode(workspace.documentId, code);
+      return { saved: true };
+    });
   }
 
   async getPracticeDocument(classroomId: string, userId: string) {
@@ -120,40 +124,46 @@ export class ClassroomWorkspaceService {
   }
 
   async setPermission(classroomId: string, actorId: string, userId: string, permission: "editor" | "viewer") {
-    const classroom = await this.requireTeacher(classroomId, actorId);
-    if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
-    const participant = await this.workspaces.setParticipantPermission(classroomId, userId, permission);
-    if (!participant) throw new HttpError(404, "Accepted student not found in this classroom");
-    const payload = { classroomId, userId, permission };
-    this.publisher.publishClassroomEvent(classroomId, "classroom:permission:updated", payload);
-    this.publisher.publishUserEvent(userId, "classroom:permission:updated", payload);
-    return participant;
+    return this.lock(classroomId, async () => {
+      const classroom = await this.requireTeacher(classroomId, actorId);
+      if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
+      const participant = await this.workspaces.setParticipantPermission(classroomId, userId, permission);
+      if (!participant) throw new HttpError(404, "Accepted student not found in this classroom");
+      const payload = { classroomId, userId, permission };
+      this.publisher.publishClassroomEvent(classroomId, "classroom:permission:updated", payload);
+      this.publisher.publishUserEvent(userId, "classroom:permission:updated", payload);
+      return participant;
+    });
   }
 
   async setManyPermissions(classroomId: string, actorId: string, userIds: string[], permission: "editor" | "viewer") {
-    const classroom = await this.requireTeacher(classroomId, actorId);
-    if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
-    const ids = [...new Set(userIds)];
-    if (!ids.length) throw new HttpError(400, "Select at least one student");
-    const participants = await this.workspaces.listAcceptedParticipants(classroomId);
-    const acceptedIds = new Set(participants.filter((participant) => participant.role === "student").map((participant) => participant.userId.toString()));
-    if (ids.some((id) => !acceptedIds.has(id))) throw new HttpError(404, "Every selected user must be an accepted student in this classroom");
-    await this.workspaces.setManyParticipantPermissions(classroomId, ids, permission);
-    ids.forEach((userId) => this.publisher.publishUserEvent(userId, "classroom:permission:updated", { classroomId, userId, permission }));
-    this.publisher.publishClassroomEvent(classroomId, "classroom:permission:updated", { classroomId, userIds: ids, permission });
-    return { userIds: ids, permission };
+    return this.lock(classroomId, async () => {
+      const classroom = await this.requireTeacher(classroomId, actorId);
+      if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
+      const ids = [...new Set(userIds)];
+      if (!ids.length) throw new HttpError(400, "Select at least one student");
+      const participants = await this.workspaces.listAcceptedParticipants(classroomId);
+      const acceptedIds = new Set(participants.filter((participant) => participant.role === "student").map((participant) => participant.userId.toString()));
+      if (ids.some((id) => !acceptedIds.has(id))) throw new HttpError(404, "Every selected user must be an accepted student in this classroom");
+      await this.workspaces.setManyParticipantPermissions(classroomId, ids, permission);
+      ids.forEach((userId) => this.publisher.publishUserEvent(userId, "classroom:permission:updated", { classroomId, userId, permission }));
+      this.publisher.publishClassroomEvent(classroomId, "classroom:permission:updated", { classroomId, userIds: ids, permission });
+      return { userIds: ids, permission };
+    });
   }
 
   async resetPermissions(classroomId: string, actorId: string) {
-    const classroom = await this.requireTeacher(classroomId, actorId);
-    if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
-    await this.workspaces.resetPermissions(classroomId);
-    this.publisher.publishClassroomEvent(classroomId, "classroom:permission:updated", { classroomId, permission: "viewer", reset: true });
-    const students = await this.workspaces.listAcceptedParticipants(classroomId);
-    students.filter((student) => student.role === "student").forEach((student) => {
-      this.publisher.publishUserEvent(student.userId.toString(), "classroom:permission:updated", { classroomId, userId: student.userId.toString(), permission: "viewer" });
+    return this.lock(classroomId, async () => {
+      const classroom = await this.requireTeacher(classroomId, actorId);
+      if ((classroom.status !== "active" || Boolean(classroom.expiresAt && classroom.expiresAt.getTime()<=Date.now()))) throw new HttpError(409, "Ended classrooms cannot change workspace permissions");
+      await this.workspaces.resetPermissions(classroomId);
+      this.publisher.publishClassroomEvent(classroomId, "classroom:permission:updated", { classroomId, permission: "viewer", reset: true });
+      const students = await this.workspaces.listAcceptedParticipants(classroomId);
+      students.filter((student) => student.role === "student").forEach((student) => {
+        this.publisher.publishUserEvent(student.userId.toString(), "classroom:permission:updated", { classroomId, userId: student.userId.toString(), permission: "viewer" });
+      });
+      return { permission: "viewer" };
     });
-    return { permission: "viewer" };
   }
 
   async canManage(classroomId: string, userId: string) {
@@ -185,7 +195,7 @@ export class ClassroomWorkspaceService {
   async getDocument(classroomId: string) {
     const workspace = await this.workspaces.getByClassroom(classroomId);
     if (!workspace) throw new HttpError(404, "Classroom workspace was not initialized");
-    return this.documents.getClassroomTeachingDocument(workspace.documentId, normalizeLanguage(workspace.language));
+    return this.documents.syncClassroomDocument(workspace.documentId, normalizeLanguage(workspace.language));
   }
 
   private async requireTeacher(classroomId: string, actorId: string) {

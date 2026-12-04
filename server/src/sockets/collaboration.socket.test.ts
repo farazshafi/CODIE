@@ -99,7 +99,7 @@ test("Socket.io collaboration syncs concurrent edits and rejects a viewer update
     sharedDoc.getText("code").insert(0, "const value = 0;");
     const documentManager = {
         isProjectEnabled: async () => false,
-        get: async () => ({ doc: sharedDoc, awareness: {} as never, language: "javascript" }),
+        syncProject: async () => ({ state: Y.encodeStateAsUpdate(sharedDoc), language: "javascript" }),
         getAwarenessState: async () => new Uint8Array(),
         acceptUpdate: async (_id: string, update: Uint8Array) => {
             Y.applyUpdate(sharedDoc, update);
@@ -107,7 +107,7 @@ test("Socket.io collaboration syncs concurrent edits and rejects a viewer update
         },
     } as unknown as CollaborationDocumentManager;
     const handlers = [
-        new EditorEvents(editorService),
+        new EditorEvents(editorService, async (_id, operate) => operate()),
         new YjsCollaborationEvents(editorService, documentManager),
     ];
 
@@ -180,7 +180,7 @@ test("Socket.io collaboration syncs concurrent edits and rejects a viewer update
         const viewerState = await joinAndSync(viewer, "viewer");
         viewerDoc = new Y.Doc();
         Y.applyUpdate(viewerDoc, Uint8Array.from(viewerState.state as Uint8Array));
-        const serverDoc = (await documentManager.get(projectId)).doc;
+        const serverDoc = sharedDoc;
         const beforeRejectedWrite = serverDoc.getText("code").toString();
         const rejected = waitForEvent<{ message: string }>(viewer, "collaboration-error");
         viewerDoc.getText("code").insert(0, "forbidden-");

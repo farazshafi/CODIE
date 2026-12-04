@@ -47,6 +47,7 @@ export class EditorService implements IEditorService {
         if (!project) return null;
         if (project.userId.toString() === userId) return "owner";
 
+        if (project.collaborationPaused) return null;
         const room = await this._roomRepository.getRoomByProjectId(projectId);
         const collaborator = room?.collaborators?.find((item: any) => {
             const collaboratorId = item.user?._id?.toString?.() || item.user?.toString?.();
@@ -77,7 +78,6 @@ export class EditorService implements IEditorService {
         const key = `project:${projectId}:roles`;
         const role = await redis.hget(key, userId);
         if (role === "owner" || role === "editor" || role === "viewer") {
-            await redis.expire(key, 3600);
             return role;
         }
         return this.refreshProjectRole(projectId, userId);
@@ -100,7 +100,10 @@ export class EditorService implements IEditorService {
         const socketIds = Object.entries(sockets)
             .filter(([, storedUserId]) => storedUserId === userId)
             .map(([socketId]) => socketId);
-        if (socketIds.length) await redis.hdel(key, ...socketIds);
+        if (socketIds.length) {
+            await redis.hdel(key, ...socketIds);
+            await redis.hdel("huddle:" + projectId, ...socketIds);
+        }
         await redis.hdel(`project:${projectId}:roles`, userId);
     }
 

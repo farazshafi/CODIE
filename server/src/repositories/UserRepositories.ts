@@ -2,7 +2,7 @@ import { Model } from 'mongoose';
 import { IUser } from '../models/UserModel';
 import { BaseRepository } from './BaseRepository';
 import { IUserRepository } from './interface/IUserRepository';
-import bcrypt from "bcryptjs"
+import { hashPassword } from "../utils/password";
 
 export class UserRepository extends BaseRepository<IUser> implements IUserRepository {
     constructor(model: Model<IUser>) {
@@ -13,16 +13,28 @@ export class UserRepository extends BaseRepository<IUser> implements IUserReposi
         return this.model.findOne({ email });
     }
 
-    async findByGoogleId(googleId: string): Promise<IUser | null> {
-        return this.model.findOne({ googleId });
+    async createWithPasswordHash(data: { name: string; email: string; passwordHash: string }): Promise<IUser> {
+        const user = new this.model({ name: data.name, email: data.email, password: data.passwordHash,
+            isAdmin: false, isBlocked: false });
+        user.$locals.passwordPreHashed = true;
+        return user.save();
     }
 
-    async findByEmailAndUpdate(email: string, updateData: Partial<IUser>): Promise<IUser | null> {
-        if (updateData.password) {
-            const salt = await bcrypt.genSalt(10);
-            updateData.password = await bcrypt.hash(updateData.password, salt);
-        }
-        return this.model.findOneAndUpdate({ email }, updateData, { new: true });
+    async issuePasswordReset(id: string, hash: string, expiresAt: Date) {
+        await this.model.updateOne({ _id: id, isAdmin: false, isBlocked: false, googleId: null, googleSubject: null },
+            { $set: { resetTokenHash: hash, resetExpiresAt: expiresAt } });
+    }
+
+    async resetPassword(email: string, hash: string, password: string): Promise<string | null> {
+        const filter = { email, resetTokenHash: hash, isAdmin: false, isBlocked: false, googleId: null, googleSubject: null };
+        if (!await this.model.exists({ ...filter, resetExpiresAt: { $gt: new Date() } })) return null;
+        const passwordHash = await hashPassword(password);
+        const result = await this.model.findOneAndUpdate({ ...filter, resetExpiresAt: { $gt: new Date() } }, {
+            $set: { password: passwordHash },
+            $unset: { resetTokenHash: "", resetExpiresAt: "" },
+            $inc: { authVersion: 1 },
+        });
+        return result?.id ?? null;
     }
 
     async findMany(filter: Record<string, unknown>, skip: number, limit: number): Promise<IUser[]> {

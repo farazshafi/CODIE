@@ -10,6 +10,15 @@ const nextConfig = {
       { protocol: "https", hostname: "undsgn.com" },
     ],
   },
+  async headers() {
+    return [{
+      source: "/reset-password",
+      headers: [
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "Cache-Control", value: "no-store" },
+      ],
+    }];
+  },
   async rewrites() {
     const backendApi = process.env.API_BASE_URL || "http://app:5000/api";
     const targetApiUrl = backendApi.endsWith("/api") ? backendApi : `${backendApi.replace(/\/$/, "")}/api`;
@@ -36,5 +45,3 @@ const nextConfig = {
 };
 
 export default nextConfig;
-
-

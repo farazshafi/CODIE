@@ -26,5 +26,7 @@ const roomSchema: Schema = new Schema({
     }]
 }, { timestamps: true });
 
+roomSchema.index({ projectId: 1 }, { unique: true });
+
 export const RoomModel: Model<IRoom> = mongoose.models.Room || mongoose.model<IRoom>("Room", roomSchema);
 export default RoomModel;

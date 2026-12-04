@@ -578,10 +578,14 @@ export function useWebRTC({ projectId, userId, userName, userRole }: UseWebRTCOp
     }, [socket, isInHuddle, projectId, userId, userRole, getOrCreatePeerConnection, createOfferToPeer, forceMuteSelf]);
 
     useEffect(() => {
-        const handleWindowUnload = () => {
-            leaveHuddle();
-            cleanupHuddle();
+        const handleWindowUnload = () => leaveHuddle();
+        const resetProject = (event: { projectId: string; role?: string | null }) => {
+            if (event.projectId === projectId && event.role == null) cleanupHuddle();
         };
+        socket?.on("disconnect", cleanupHuddle);
+        socket?.on("project:mode-changed", resetProject);
+        socket?.on("project:deleted", resetProject);
+        socket?.on("collaboration-permission-changed", resetProject);
 
         window.addEventListener("beforeunload", handleWindowUnload);
         window.addEventListener("unload", handleWindowUnload);
@@ -591,10 +595,13 @@ export function useWebRTC({ projectId, userId, userName, userRole }: UseWebRTCOp
             window.removeEventListener("beforeunload", handleWindowUnload);
             window.removeEventListener("unload", handleWindowUnload);
             window.removeEventListener("pagehide", handleWindowUnload);
+            socket?.off("disconnect", cleanupHuddle);
+            socket?.off("project:mode-changed", resetProject);
+            socket?.off("project:deleted", resetProject);
+            socket?.off("collaboration-permission-changed", resetProject);
             leaveHuddle();
-            cleanupHuddle();
         };
-    }, [leaveHuddle, cleanupHuddle]);
+    }, [leaveHuddle, cleanupHuddle, socket, projectId]);
 
     return {
         isInHuddle,

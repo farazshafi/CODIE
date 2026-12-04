@@ -1,6 +1,10 @@
+import { withProjectLock } from "../services/projectLock";
+import { loadProjectDocument, persistedYjsBytes } from "../services/projectDocument";
+import { HttpError } from "../utils/HttpError";
+export { persistedYjsBytes } from "../services/projectDocument";
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, modifyAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { IProjectRepository } from "../repositories/interface/IProjectRepository";
 import { CollaborationUpdateModel } from "../models/CollaborationUpdateModel";
 import { CollaborationSnapshotModel } from "../models/CollaborationSnapshotModel";
@@ -9,7 +13,6 @@ import { logger } from "../utils/logger";
 import ClassroomWorkspaceModel from "../models/ClassroomWorkspaceModel";
 
 export interface CollaborationDocument { doc: Y.Doc; awareness: Awareness; language: string; }
-type PendingUpdate = { updates: Uint8Array[]; bytes: number };
 const FLUSH_INTERVAL_MS = 1000;
 const SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000;
 const SNAPSHOT_UPDATE_LIMIT = 1000;
@@ -17,20 +20,10 @@ const SNAPSHOT_LOG_BYTES = 4 * 1024 * 1024;
 const remoteOrigin = "redis-yjs-update";
 const remoteAwarenessOrigin = "redis-yjs-awareness";
 
-/** Lean MongoDB queries return BSON Binary rather than a Node Buffer. */
-export function persistedYjsBytes(value: unknown): Uint8Array {
-    if (value instanceof Uint8Array) return value;
-    if (value && typeof (value as { value?: unknown }).value === "function") {
-        const bytes = (value as { value(): Uint8Array }).value();
-        return new Uint8Array(bytes);
-    }
-    throw new Error("Invalid persisted collaboration document");
-}
-
 /** Process-local hot documents; MongoDB is durable state and Redis is cross-process transport. */
 export class CollaborationDocumentManager {
     private readonly documents = new Map<string, Promise<CollaborationDocument>>();
-    private readonly pending = new Map<string, PendingUpdate>();
+    private readonly projectActivity = new Map<string, number>();
     private io?: { local: { to(room: string): { emit(event: string, data: unknown): void } } };
     private readonly snapshotTimes = new Map<string, number>();
     private readonly updateCounts = new Map<string, number>();
@@ -43,9 +36,13 @@ export class CollaborationDocumentManager {
     start(io: { local: { to(room: string): { emit(event: string, data: unknown): void } } }): void {
         this.io = io;
         this.subscriber = redis.duplicate();
-        void this.subscriber.psubscribe("collab:updates:*", "collab:awareness:*").catch(error =>
+        void this.subscriber.psubscribe("collab:updates:*", "collab:awareness:*", "collab:project-reset:*").catch(error =>
             logger.error({ err: error }, "Could not subscribe to collaboration updates"));
         this.subscriber.on("pmessage", (_pattern, channel, payload) => {
+            if (channel.startsWith("collab:project-reset:")) {
+                void this.evictProject(channel.slice("collab:project-reset:".length)).catch(error => logger.warn({ err: error }, "Project document eviction failed"));
+                return;
+            }
             const awarenessMessage = channel.startsWith("collab:awareness:");
             const prefix = awarenessMessage ? "collab:awareness:" : "collab:updates:";
             const projectId = channel.slice(prefix.length);
@@ -66,6 +63,7 @@ export class CollaborationDocumentManager {
     }
 
     async get(projectId: string): Promise<CollaborationDocument> {
+        this.projectActivity.set(projectId, Date.now());
         const existing = this.documents.get(projectId);
         if (existing) return existing;
         const loading = this.load(projectId);
@@ -129,22 +127,44 @@ export class CollaborationDocumentManager {
 
     async replaceClassroomCode(documentId: string, code: string): Promise<void> {
         const { doc } = await this.getClassroomTeachingDocument(documentId);
-        const text = doc.getText("code");
-        const before = Y.encodeStateVector(doc);
-        doc.transact(() => {
-            if (text.length) text.delete(0, text.length);
-            if (code) text.insert(0, code);
-        }, "classroom-practice-save");
-        const update = Y.encodeStateAsUpdate(doc, before);
-        if (update.length <= 2) return;
-        this.queue(documentId, update);
-        await redis.publish(`collab:updates:${documentId}`, Buffer.from(update).toString("base64"));
+        const draft = new Y.Doc();
+        try {
+            Y.applyUpdate(draft, Y.encodeStateAsUpdate(doc));
+            const before = Y.encodeStateVector(draft);
+            const text = draft.getText("code");
+            if (text.toString() === code) return;
+            draft.transact(() => {
+                if (text.length) text.delete(0, text.length);
+                if (code) text.insert(0, code);
+            });
+            await this.acceptClassroomUpdate(documentId, Y.encodeStateAsUpdate(draft, before));
+        } finally { draft.destroy(); }
+    }
+
+    async syncClassroomDocument(documentId: string, language: string): Promise<CollaborationDocument> {
+        const persisted = await this.loadClassroomDocument(documentId, language, "");
+        try {
+            const cached = await this.getClassroomTeachingDocument(documentId, language);
+            Y.applyUpdate(cached.doc, Y.encodeStateAsUpdate(persisted.doc));
+            return cached;
+        } finally {
+            persisted.awareness.destroy();
+            persisted.doc.destroy();
+        }
     }
 
     async acceptClassroomUpdate(documentId: string, update: Uint8Array): Promise<void> {
         const { doc } = await this.getClassroomTeachingDocument(documentId);
+        const updateId = createHash("sha256").update(update).digest("hex");
+        // A lost acknowledgement can resend the same bytes safely.
+        await CollaborationUpdateModel.updateOne(
+            { projectId: documentId, updateId },
+            { $setOnInsert: { update: Buffer.from(update) } },
+            { upsert: true },
+        );
         Y.applyUpdate(doc, update, "classroom-socket-client-update");
-        this.queue(documentId, update);
+        this.updateCounts.set(documentId, (this.updateCounts.get(documentId) || 0) + 1);
+        this.updateBytes.set(documentId, (this.updateBytes.get(documentId) || 0) + update.byteLength);
         await redis.publish(`collab:updates:${documentId}`, Buffer.from(update).toString("base64"));
     }
 
@@ -159,13 +179,49 @@ export class CollaborationDocumentManager {
         return enabled;
     }
 
-    async acceptUpdate(projectId: string, update: Uint8Array): Promise<void> {
-        const { doc } = await this.get(projectId);
-        Y.applyUpdate(doc, update, "socket-client-update");
-        this.queue(projectId, update);
-        await redis.publish(`collab:updates:${projectId}`, Buffer.from(update).toString("base64"));
-        // Socket.IO Redis adapter broadcasts this room event to all server instances.
-        // Redis subscriber relays the accepted update to local Socket.IO clients.
+    async syncProject(projectId: string) {
+        return withProjectLock(projectId, async () => {
+            const project = await this.projectRepository.findById(projectId);
+            if (!project) throw new HttpError(404, "Project not found");
+            const { doc } = await loadProjectDocument(projectId, project.projectCode);
+            try {
+                const state = Y.encodeStateAsUpdate(doc);
+                const hot = await this.get(projectId);
+                Y.applyUpdate(hot.doc, state);
+                return { state, language: project.projectLanguage };
+            } finally { doc.destroy(); }
+        });
+    }
+
+    async acceptUpdate(projectId: string, update: Uint8Array, authorize?: () => Promise<boolean>, allowLegacy = false): Promise<void> {
+        await withProjectLock(projectId, async () => {
+            const project = await this.projectRepository.findById(projectId);
+            if (!project || (!project.collaborationEnabled && (!allowLegacy || project.collaborationPaused)) || (authorize && !await authorize())) {
+                throw new HttpError(403, "Project editing is unavailable");
+            }
+            const { doc } = await this.get(projectId);
+            // Decode before writing; broadcast only after MongoDB accepts the update.
+            Y.decodeUpdate(update);
+            await CollaborationUpdateModel.create({ projectId, updateId: randomUUID(), update: Buffer.from(update) });
+            Y.applyUpdate(doc, update, "socket-client-update");
+            this.updateCounts.set(projectId, (this.updateCounts.get(projectId) || 0) + 1);
+            this.updateBytes.set(projectId, (this.updateBytes.get(projectId) || 0) + update.byteLength);
+            await redis.publish("collab:updates:" + projectId, Buffer.from(update).toString("base64"));
+        });
+    }
+
+    private async evictProject(projectId: string): Promise<void> {
+        const loaded = this.documents.get(projectId);
+        this.documents.delete(projectId);
+        this.projectActivity.delete(projectId);
+        this.snapshotTimes.delete(projectId);
+        this.updateCounts.delete(projectId);
+        this.updateBytes.delete(projectId);
+        if (loaded) {
+            const { awareness, doc } = await loaded;
+            awareness.destroy();
+            doc.destroy();
+        }
     }
 
     async claimAwarenessClient(projectId: string, clientId: number, socketId: string): Promise<boolean> {
@@ -229,27 +285,43 @@ export class CollaborationDocumentManager {
     }
 
     async publishSnapshot(projectId: string): Promise<void> {
+        if (!this.isClassroomDocument(projectId)) {
+            await withProjectLock(projectId, async () => {
+                const project = await this.projectRepository.findById(projectId);
+                if (!project) { await this.evictProject(projectId); return; }
+                const { doc, updates } = await loadProjectDocument(projectId, project.projectCode);
+                try {
+                    if (updates.length) {
+                        await CollaborationSnapshotModel.updateOne({ projectId }, { state: Buffer.from(Y.encodeStateAsUpdate(doc)) }, { upsert: true });
+                        await CollaborationUpdateModel.deleteMany({ _id: { $in: updates.map(row => row._id) } });
+                        if (project.collaborationEnabled) await this.projectRepository.updateCode(projectId, doc.getText("code").toString());
+                    }
+                } finally { doc.destroy(); }
+            });
+            this.snapshotTimes.set(projectId, Date.now());
+            this.updateCounts.delete(projectId);
+            this.updateBytes.delete(projectId);
+            return;
+        }
         const lockKey = `collab:snapshot-lock:${projectId}`;
         const lockToken = randomUUID();
         if (await redis.set(lockKey, lockToken, "PX", 120000, "NX") !== "OK") return;
         try {
-            await this.getByDocumentKey(projectId);
-            await this.flush(projectId);
-            const throughAt = new Date();
-            const snapshotDoc = new Y.Doc();
-            const previous = await CollaborationSnapshotModel.findOne({ projectId }).lean();
-            if (previous?.state) Y.applyUpdate(snapshotDoc, persistedYjsBytes(previous.state));
-            const covered = await CollaborationUpdateModel.find({ projectId, createdAt: { $lte: throughAt } }).sort({ createdAt: 1, _id: 1 }).lean();
-            for (const row of covered) Y.applyUpdate(snapshotDoc, persistedYjsBytes(row.update));
-            const snapshot = Y.encodeStateAsUpdate(snapshotDoc);
-            await CollaborationSnapshotModel.findOneAndUpdate(
-                { projectId }, { projectId, state: Buffer.from(snapshot), throughAt }, { upsert: true, new: true },
-            );
-            await CollaborationUpdateModel.deleteMany({ projectId, createdAt: { $lte: throughAt } });
-            if (!this.isClassroomDocument(projectId)) {
-                await this.projectRepository.updateCode(projectId, snapshotDoc.getText("code").toString());
+            const covered = await CollaborationUpdateModel.find({ projectId }).sort({ createdAt: 1, _id: 1 }).lean();
+            if (covered.length) {
+                const snapshotDoc = new Y.Doc();
+                try {
+                    const previous = await CollaborationSnapshotModel.findOne({ projectId }).lean();
+                    if (previous?.state) Y.applyUpdate(snapshotDoc, persistedYjsBytes(previous.state));
+                    for (const row of covered) Y.applyUpdate(snapshotDoc, persistedYjsBytes(row.update));
+                    await CollaborationSnapshotModel.updateOne(
+                        { projectId }, { $set: { state: Buffer.from(Y.encodeStateAsUpdate(snapshotDoc)), throughAt: new Date() } },
+                        { upsert: true },
+                    );
+                    // Only remove rows actually represented by this snapshot.
+                    await CollaborationUpdateModel.deleteMany({ projectId, _id: { $in: covered.map(row => row._id) } });
+                } finally { snapshotDoc.destroy(); }
             }
-            snapshotDoc.destroy();
             this.snapshotTimes.set(projectId, Date.now());
             this.updateCounts.set(projectId, 0);
             this.updateBytes.set(projectId, 0);
@@ -278,26 +350,19 @@ export class CollaborationDocumentManager {
     private async load(projectId: string): Promise<CollaborationDocument> {
         const project = await this.projectRepository.findById(projectId);
         if (!project) throw new Error("Project not found");
-        const doc = new Y.Doc();
-        const awareness = new Awareness(doc);
-        const snapshot = await CollaborationSnapshotModel.findOne({ projectId }).lean();
+        const { doc, snapshot } = await loadProjectDocument(projectId, project.projectCode);
         this.snapshotTimes.set(projectId, snapshot?.updatedAt?.getTime?.() || Date.now());
-        if (snapshot?.state) Y.applyUpdate(doc, persistedYjsBytes(snapshot.state));
-        const query = snapshot?.throughAt ? { projectId, createdAt: { $gt: snapshot.throughAt } } : { projectId };
-        const updates = await CollaborationUpdateModel.find(query).sort({ createdAt: 1, _id: 1 }).lean();
-        for (const row of updates) Y.applyUpdate(doc, persistedYjsBytes(row.update));
-        if (!snapshot && updates.length === 0 && project.projectCode) doc.getText("code").insert(0, project.projectCode);
-        return { doc, awareness, language: project.projectLanguage || "javascript" };
+        return { doc, awareness: new Awareness(doc), language: project.projectLanguage || "javascript" };
     }
 
     private async loadClassroomDocument(documentId: string, language: string, initialCode: string): Promise<CollaborationDocument> {
         const doc = new Y.Doc();
         const awareness = new Awareness(doc);
+        // Read log rows first so compaction cannot move them out from between these reads.
+        const updates = await CollaborationUpdateModel.find({ projectId: documentId }).sort({ createdAt: 1, _id: 1 }).lean();
         const snapshot = await CollaborationSnapshotModel.findOne({ projectId: documentId }).lean();
         this.snapshotTimes.set(documentId, snapshot?.updatedAt?.getTime?.() || Date.now());
         if (snapshot?.state) Y.applyUpdate(doc, persistedYjsBytes(snapshot.state));
-        const query = snapshot?.throughAt ? { projectId: documentId, createdAt: { $gt: snapshot.throughAt } } : { projectId: documentId };
-        const updates = await CollaborationUpdateModel.find(query).sort({ createdAt: 1, _id: 1 }).lean();
         for (const row of updates) Y.applyUpdate(doc, persistedYjsBytes(row.update));
         if (!snapshot && updates.length === 0 && initialCode) doc.getText("code").insert(0, initialCode);
         return { doc, awareness, language };
@@ -344,20 +409,23 @@ export class CollaborationDocumentManager {
         return `collab:awareness-owner:${projectId}:${clientId}`;
     }
 
-    private queue(projectId: string, update: Uint8Array): void {
-        const state = this.pending.get(projectId) || { updates: [], bytes: 0 };
-        state.updates.push(update);
-        state.bytes += update.byteLength;
-        this.pending.set(projectId, state);
-        this.updateCounts.set(projectId, (this.updateCounts.get(projectId) || 0) + 1);
-        this.updateBytes.set(projectId, (this.updateBytes.get(projectId) || 0) + update.byteLength);
+    private async flushAll(): Promise<void> {
+        if (this.flushing) return this.flushing;
+        this.flushing = this.flushPending().finally(() => { this.flushing = undefined; });
+        return this.flushing;
     }
 
-    private async flushAll(): Promise<void> {
-        await Promise.all([...this.pending.keys()].map(id => this.flush(id)));
+    private flushing?: Promise<void>;
+
+    private async flushPending(): Promise<void> {
         const now = Date.now();
         for (const [projectId, loaded] of this.documents) {
             await loaded;
+            const lastActivity = this.projectActivity.get(projectId);
+            if (lastActivity !== undefined && now - lastActivity > 15 * 60 * 1000) {
+                await this.evictProject(projectId);
+                continue;
+            }
             if (now - (this.snapshotTimes.get(projectId) || 0) > SNAPSHOT_INTERVAL_MS
                 || (this.updateCounts.get(projectId) || 0) >= SNAPSHOT_UPDATE_LIMIT
                 || (this.updateBytes.get(projectId) || 0) >= SNAPSHOT_LOG_BYTES) {
@@ -366,14 +434,7 @@ export class CollaborationDocumentManager {
         }
     }
 
-    private async flush(projectId: string): Promise<void> {
-        const batch = this.pending.get(projectId);
-        if (!batch?.updates.length) return;
-        const update = Y.mergeUpdates(batch.updates);
-        const updateId = randomUUID();
-        await CollaborationUpdateModel.create({ projectId, updateId, update: Buffer.from(update) });
-        if (this.pending.get(projectId) === batch) this.pending.delete(projectId);
-    }
+
 }
 
 interface AwarenessRelay {

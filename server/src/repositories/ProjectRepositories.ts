@@ -14,9 +14,10 @@ export class ProjectRepository extends BaseRepository<IProject> implements IProj
         projectName: string;
         language: string;
     }): Promise<boolean> {
+        const escapedName = data.projectName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const project = await this.model.findOne({
             userId: new mongoose.Types.ObjectId(data.userId),
-            projectName: { $regex: `^${data.projectName}$`, $options: "i" },
+            projectName: { $regex: `^${escapedName}$`, $options: "i" },
             projectLanguage: data.language
         });
         return !!project;

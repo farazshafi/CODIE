@@ -16,7 +16,6 @@ import { PaymentController } from './controllers/PaymentController';
 import DiscoverModel from './models/DiscoverModel';
 import InvitationModel from './models/InvitationModel';
 import { MessageModel } from './models/MessageModel';
-import OtpModel from './models/OtpModel';
 import ProjectModel from './models/ProjectModel';
 import RequestModel from './models/RequestModel';
 import SubscriptionModel from './models/SubscriptionModel';
@@ -30,7 +29,6 @@ import PaymentModel from './models/PaymentModel';
 import { DiscoverRepository } from './repositories/DiscoverRepository';
 import { InvitationRepository } from './repositories/InvitationRepository';
 import { MessageRepository } from './repositories/MessageRepository';
-import { OtpRepository } from './repositories/OtpRepositories';
 import { ProjectRepository } from './repositories/ProjectRepositories';
 import { RequestRepositories } from './repositories/RequestRepositories';
 import { RoomRepositories } from './repositories/RoomRepositories';
@@ -89,7 +87,6 @@ import { ClassroomExamController } from './controllers/ClassroomExamController';
 export const projectRepository = new ProjectRepository(ProjectModel)
 export const userRepository = new UserRepository(UserModel)
 export const requestRepository = new RequestRepositories(RequestModel)
-export const otpRepository = new OtpRepository(OtpModel)
 export const roomRepository = new RoomRepositories(RoomModel)
 export const invitationRepository = new InvitationRepository(InvitationModel)
 export const subscriptionRepository = new SubscriptionRepository(SubscriptionModel)
@@ -113,9 +110,9 @@ export const pistonExecutionService = new PistonExecutionService()
 export const userService = new UserService(userRepository, userSubscriptionRepository, subscriptionRepository, paymentRepository)
 export const requestService = new RequestService(requestRepository, roomRepository)
 export const mailService = new MailService()
-export const otpService = new OtpService(otpRepository, mailService)
+export const otpService = new OtpService(mailService)
 export const roomService = new RoomServices(roomRepository, projectRepository)
-export const projectService = new ProjectService(projectRepository, roomRepository, subscriptionRepository, userSubscriptionRepository, roomService, discoverRepository);
+export const projectService = new ProjectService(projectRepository, roomService, discoverRepository, socketEventPublisher);
 export const invitationService = new InvitationService(invitationRepository, mailService, userRepository, roomRepository, userSubscriptionRepository, subscriptionRepository)
 export const subscriptionService = new SubscriptionService(subscriptionRepository)
 export const messageService = new MessageService(messageRepository)
@@ -137,7 +134,7 @@ export const adminService = new AdminService(discoverService, userService, roomS
 
 // Set up controller
 export const projectController = new ProjectController(projectService, roomService)
-export const userController = new UserController(userService, otpService, mailService)
+export const userController = new UserController(userService, otpService, mailService, socketEventPublisher)
 export const requestController = new RequestController(requestService)
 export const roomController = new RoomController(roomService, editorService, socketEventPublisher)
 export const invitationController = new InvitationController(invitationService)

@@ -1,208 +1,93 @@
-import { Server, Socket } from 'socket.io';
-import { IEventHandler } from './EventHandler';
-import redis from '../../config/redis';
+import { Server, Socket } from "socket.io";
+import { IEventHandler } from "./EventHandler";
+import redis from "../../config/redis";
+import { requireProjectAccess } from "../../services/projectAccess";
+import { logger } from "../../utils/logger";
 
-export interface JoinHuddleData {
-    projectId: string;
-    userId: string;
-    userName?: string;
-}
-
-export interface LeaveHuddleData {
-    projectId: string;
-    userId: string;
-}
-
-export interface WebRTCSignalData {
-    projectId: string;
-    senderUserId: string;
-    targetSocketId?: string;
-    targetUserId?: string;
-    offer?: any;
-    answer?: any;
-    candidate?: any;
-}
+type Signal = { projectId: string; targetUserId?: string; targetSocketId?: string; offer?: unknown; answer?: unknown; candidate?: unknown; isSpeaking?: boolean; isVideoOn?: boolean };
+type Participant = { socketId: string; userId: string; userName: string };
+const key = (id: string) => "huddle:" + id;
 
 export class WebRTCEvents implements IEventHandler {
-    private io: Server;
+    constructor(private readonly io: Server) {}
 
-    constructor(io: Server) {
-        this.io = io;
-    }
-
-    public register(socket: Socket): void {
-        socket.on('webrtc:join-huddle', (data: JoinHuddleData) => this._handleJoinHuddle(data, socket));
-        socket.on('webrtc:leave-huddle', (data: LeaveHuddleData) => this._handleLeaveHuddle(data, socket));
-        socket.on('webrtc:offer', (data: WebRTCSignalData) => this._handleOffer(data, socket));
-        socket.on('webrtc:answer', (data: WebRTCSignalData) => this._handleAnswer(data, socket));
-        socket.on('webrtc:ice-candidate', (data: WebRTCSignalData) => this._handleIceCandidate(data, socket));
-        socket.on('webrtc:speaking-state', (data: { projectId: string; userId: string; isSpeaking: boolean }) => {
-            if (data.projectId) {
-                socket.join(data.projectId);
-                socket.to(data.projectId).emit('webrtc:speaking-state', data);
-            }
-        });
-
-        socket.on('webrtc:video-state', (data: { projectId: string; userId: string; isVideoOn: boolean }) => {
-            if (data.projectId) {
-                socket.join(data.projectId);
-                socket.to(data.projectId).emit('webrtc:video-state', data);
-            }
-        });
-
-        // Moderation & Hand Raise
-        socket.on('webrtc:raise-hand', (data: { projectId: string; userId: string; userName?: string }) => {
-            if (data.projectId) {
-                socket.join(data.projectId);
-                socket.to(data.projectId).emit('webrtc:hand-raised', data);
-            }
-        });
-
-        socket.on('webrtc:lower-hand', (data: { projectId: string; userId: string }) => {
-            if (data.projectId) {
-                socket.join(data.projectId);
-                socket.to(data.projectId).emit('webrtc:hand-lowered', data);
-            }
-        });
-
-        socket.on('webrtc:mute-peer', (data: { projectId: string; targetUserId: string; targetSocketId?: string }) => {
-            if (data.projectId) {
-                socket.join(data.projectId);
-                if (data.targetSocketId) {
-                    this.io.to(data.targetSocketId).emit('webrtc:force-muted', data);
-                }
-                socket.to(data.projectId).emit('webrtc:force-muted', data);
-            }
-        });
-
-        socket.on('webrtc:mute-all', (data: { projectId: string }) => {
-            if (data.projectId) {
-                socket.join(data.projectId);
-                socket.to(data.projectId).emit('webrtc:force-muted-all', data);
-            }
-        });
-    }
-
-    public async onDisconnect(socket: Socket): Promise<void> {
-        const projectId = socket.data.projectId;
-        const userId = socket.data.userId;
-        if (projectId && userId) {
-            await this._handleLeaveHuddle({ projectId, userId }, socket);
-        }
-    }
-
-    private async _handleJoinHuddle(data: JoinHuddleData, socket: Socket): Promise<void> {
-        const { projectId, userId, userName } = data;
-        if (!projectId || !userId) return;
-
-        const huddleKey = `huddle:${projectId}`;
-
-        // Ensure socket joins socket.io project room
-        socket.join(projectId);
-        socket.data.projectId = projectId;
-        socket.data.userId = userId;
-
-        // Store user in active huddle set in Redis
-        await redis.hset(huddleKey, userId, JSON.stringify({
-            socketId: socket.id,
-            userId,
-            userName: userName || 'Developer'
-        }));
-
-        // Fetch all current huddle users
-        const allUsersRaw = await redis.hgetall(huddleKey);
-        const huddleParticipants = Object.values(allUsersRaw).map(u => JSON.parse(u));
-
-        // Notify all members in the project room that a user joined the huddle
-        this.io.to(projectId).emit('webrtc:user-joined-huddle', {
-            userId,
-            socketId: socket.id,
-            userName: userName || 'Developer'
-        });
-
-        // Send current list of active huddle participants back to joining user
-        socket.emit('webrtc:huddle-participants', huddleParticipants);
-    }
-
-    private async _handleLeaveHuddle(data: LeaveHuddleData, socket: Socket): Promise<void> {
-        const { projectId, userId } = data;
-        if (!projectId || !userId) return;
-
-        const huddleKey = `huddle:${projectId}`;
-        const userRaw = await redis.hget(huddleKey, userId);
-        let userName = "Collaborator";
-        if (userRaw) {
-            try {
-                const parsed = JSON.parse(userRaw);
-                userName = parsed.userName || userName;
-            } catch { }
-        }
-        await redis.hdel(huddleKey, userId);
-
-        this.io.to(projectId).emit('webrtc:user-left-huddle', {
-            userId,
-            socketId: socket.id,
-            userName
-        });
-    }
-
-    private _handleOffer(data: WebRTCSignalData, socket: Socket): void {
-        const { targetSocketId, targetUserId, offer, senderUserId, projectId } = data;
-        if (!projectId) return;
-
-        socket.join(projectId);
-
-        const signalPayload = {
-            offer,
-            senderUserId,
-            senderSocketId: socket.id,
-            targetUserId,
-            targetSocketId
+    register(socket: Socket) {
+        const bind = (event: string, handler: (data: Signal) => Promise<void>) => {
+            socket.on("webrtc:" + event, (data: Signal) => {
+                if (typeof data?.projectId !== "string" || !socket.rooms.has(data.projectId)) return;
+                void handler(data).catch(error => logger.warn({ err: error, event }, "Project huddle event rejected"));
+            });
         };
+        bind("join-huddle", async ({ projectId }) => {
+            const userId = socket.data.userId as string;
+            await requireProjectAccess(projectId, userId);
+            if (!socket.rooms.has(projectId)) return;
+            if (socket.data.huddleProjectId && socket.data.huddleProjectId !== projectId) await this.onDisconnect(socket);
+            const participant = { socketId: socket.id, userId, userName: socket.data.userName || "Developer" };
+            socket.data.huddleProjectId = projectId;
+            await redis.multi().hset(key(projectId), socket.id, JSON.stringify(participant)).expire(key(projectId), 86400).exec();
+            if (!socket.rooms.has(projectId)) { await this.onDisconnect(socket); return; }
+            socket.to(projectId).emit("webrtc:user-joined-huddle", participant);
+            const members = await this.members(projectId);
+            socket.emit("webrtc:huddle-participants", members);
+        });
+        bind("leave-huddle", async ({ projectId }) => {
+            if (socket.data.huddleProjectId === projectId) await this.onDisconnect(socket);
+        });
 
-        if (targetSocketId) {
-            this.io.to(targetSocketId).emit('webrtc:offer', signalPayload);
+        for (const [event, field] of [["offer", "offer"], ["answer", "answer"], ["ice-candidate", "candidate"]] as const) {
+            bind(event, async data => {
+                if (socket.data.huddleProjectId !== data.projectId || !data[field] || typeof data[field] !== "object") return;
+                if (JSON.stringify(data[field]).length > 32_000) return;
+                const peers = await this.members(data.projectId);
+                const peer = peers.find(p => p.userId === data.targetUserId && (!data.targetSocketId || p.socketId === data.targetSocketId));
+                if (!peer || !peers.some(p => p.socketId === socket.id)) return;
+                this.io.to(peer.socketId).emit("webrtc:" + event, {
+                    [field]: data[field], senderUserId: socket.data.userId, senderSocketId: socket.id,
+                    targetUserId: peer.userId, targetSocketId: peer.socketId,
+                });
+            });
         }
-        socket.to(projectId).emit('webrtc:offer', signalPayload);
+
+        for (const [request, event] of [["speaking-state", "speaking-state"], ["video-state", "video-state"], ["raise-hand", "hand-raised"], ["lower-hand", "hand-lowered"]] as const) {
+            bind(request, async data => {
+                if (socket.data.huddleProjectId !== data.projectId) return;
+                socket.to(data.projectId).emit("webrtc:" + event, {
+                    projectId: data.projectId, userId: socket.data.userId, userName: socket.data.userName,
+                    isSpeaking: data.isSpeaking === true, isVideoOn: data.isVideoOn === true,
+                });
+            });
+        }
+        bind("mute-peer", async ({ projectId, targetUserId }) => {
+            await requireProjectAccess(projectId, socket.data.userId, "owner");
+            const peers = await this.members(projectId);
+            for (const peer of peers.filter(p => p.userId === targetUserId)) {
+                this.io.to(peer.socketId).emit("webrtc:force-muted", { projectId, targetUserId });
+            }
+        });
+        bind("mute-all", async ({ projectId }) => {
+            await requireProjectAccess(projectId, socket.data.userId, "owner");
+            socket.to(projectId).emit("webrtc:force-muted-all", { projectId });
+        });
+        socket.on("leave-project", () => {
+            void this.onDisconnect(socket).catch(error => logger.warn({ err: error }, "Could not clear project huddle"));
+        });
     }
 
-    private _handleAnswer(data: WebRTCSignalData, socket: Socket): void {
-        const { targetSocketId, targetUserId, answer, senderUserId, projectId } = data;
-        if (!projectId) return;
-
-        socket.join(projectId);
-
-        const signalPayload = {
-            answer,
-            senderUserId,
-            senderSocketId: socket.id,
-            targetUserId,
-            targetSocketId
-        };
-
-        if (targetSocketId) {
-            this.io.to(targetSocketId).emit('webrtc:answer', signalPayload);
-        }
-        socket.to(projectId).emit('webrtc:answer', signalPayload);
+    private async members(projectId: string): Promise<Participant[]> {
+        const records = await redis.hgetall(key(projectId));
+        const joined = await this.io.in(projectId).allSockets();
+        return Object.entries(records).filter(([socketId]) => joined.has(socketId)).map(([, raw]) => JSON.parse(raw) as Participant);
     }
 
-    private _handleIceCandidate(data: WebRTCSignalData, socket: Socket): void {
-        const { targetSocketId, targetUserId, candidate, senderUserId, projectId } = data;
+    async onDisconnect(socket: Socket) {
+        const projectId = socket.data.huddleProjectId as string | undefined;
         if (!projectId) return;
-
-        socket.join(projectId);
-
-        const signalPayload = {
-            candidate,
-            senderUserId,
-            senderSocketId: socket.id,
-            targetUserId,
-            targetSocketId
-        };
-
-        if (targetSocketId) {
-            this.io.to(targetSocketId).emit('webrtc:ice-candidate', signalPayload);
+        delete socket.data.huddleProjectId;
+        if (await redis.hdel(key(projectId), socket.id)) {
+            socket.to(projectId).emit("webrtc:user-left-huddle", {
+                userId: socket.data.userId, userName: socket.data.userName, socketId: socket.id,
+            });
         }
-        socket.to(projectId).emit('webrtc:ice-candidate', signalPayload);
     }
 }

@@ -28,6 +28,8 @@ import cors from "cors";
 import { getAllowedOrigins, isOriginAllowed } from "./config/origins";
 
 const app = express();
+const proxyHops = Number(process.env.AUTH_TRUST_PROXY_HOPS || 0);
+if (Number.isSafeInteger(proxyHops) && proxyHops > 0) app.set("trust proxy", proxyHops);
 app.post('/api/payment/webhook',express.raw({type:'application/json',limit:'256kb'}),async(req,res,next)=>{try{await billing.webhook(req.body,req.get('x-razorpay-signature')||'');res.sendStatus(200);}catch(error){next(error);}});
 
 app.post("/api/livekit/webhook", express.raw({ type: ["application/webhook+json", "application/json"], limit: "64kb" }), async (req, res) => {

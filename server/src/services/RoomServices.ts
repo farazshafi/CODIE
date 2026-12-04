@@ -1,9 +1,10 @@
+import { withProjectLock } from "./projectLock";
+import { validateProjectId } from "./projectAccess";
 import mongoose from "mongoose"
 import { IProject } from "../models/ProjectModel"
 import { IRoom } from "../models/RoomModel"
 import { IProjectRepository } from "../repositories/interface/IProjectRepository"
 import { IRoomRepository } from "../repositories/interface/IRoomRepository"
-import { CreateRoomType } from "../types/roomType";
 import { ContributorSummary, IRecentContributedProject } from "../types/roomTypes";
 import { IUser } from "../models/UserModel";
 import { generateRoomId } from "../utils/generateRoomId"
@@ -18,29 +19,25 @@ export class RoomServices implements IRoomService {
     ) { }
 
     async createRoom(projectId: string, ownerId: string): Promise<IRoom> {
+        validateProjectId(projectId);
+        return withProjectLock(projectId, async () => {
         try {
             const project = await this._projectRepository.findById(projectId)
             if (!project) throw new HttpError(404, "Project not found")
             if (project.userId.toString() !== ownerId) throw new HttpError(403, "Only the project owner can create a collaboration room")
-            let roomId = generateRoomId()
-            const roomData: CreateRoomType = {
-                projectId,
-                ownerId,
-                roomId
+            const existing = await this._roomRepository.getRoomByProjectId(projectId);
+            if (existing) return existing;
+            for (let attempt = 0; attempt < 5; attempt++) {
+                try { return await this._roomRepository.createRoom({ projectId, ownerId, roomId: generateRoomId() }); }
+                catch (error) { if ((error as { code?: number }).code !== 11000) throw error; }
             }
-            let existRoom = await this._roomRepository.findRoomById(roomId)
-
-            while (existRoom) {
-                roomId = generateRoomId();
-                existRoom = await this._roomRepository.findRoomById(roomId);
-            }
-
-            return await this._roomRepository.createRoom(roomData)
+            throw new HttpError(503, "Could not allocate a room code; please retry");
         } catch (err) {
             if (err instanceof HttpError) throw err
             console.error("Failed when creating room: ", err)
             throw new HttpError(500, "Failed to create room")
         }
+        });
     }
 
     async getRoomByProjectId(projectId: string): Promise<IRoom> {

@@ -4,8 +4,10 @@ import { HttpError } from "../utils/HttpError";
 import { HttpStatusCode } from "../utils/httpStatusCodes";
 
 export const errorHandler = (err: unknown, req: Request, res: Response, next: NextFunction): void => {
-    void next
-    console.error(err);
+    if (res.headersSent) { next(err); return; }
+    if (!(err instanceof ZodError) && !(err instanceof HttpError)) {
+        console.error("Unhandled request error", err instanceof Error ? err.name : "UnknownError");
+    }
 
     if (err instanceof ZodError) {
         res.status(HttpStatusCode.BAD_REQUEST).json({
@@ -15,6 +17,6 @@ export const errorHandler = (err: unknown, req: Request, res: Response, next: Ne
     } else if (err instanceof HttpError) {
         res.status(err.statusCode).json({ message: err.message });
     } else {
-        res.status(HttpStatusCode.INTERNAL_SERVER_ERROR).json({ message: err instanceof Error ? err.message : "Internal Server Error" });
+        res.status(HttpStatusCode.INTERNAL_SERVER_ERROR).json({ message: "Internal Server Error" });
     }
 };

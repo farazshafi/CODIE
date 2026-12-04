@@ -1,3 +1,4 @@
+import { requireRoomAccess, requireOpenProjectRoom } from "./projectAccess";
 import {entitlements} from '../services/EntitlementService';
 import mongoose from "mongoose";
 import { IInvitation } from "../models/InvitationModel";
@@ -23,6 +24,8 @@ export class InvitationService implements IInvitationService {
 
     async createInvitation(senderId: string, reciverId: string, roomId: string): Promise<IInvitation> {
         try {
+            const { projectId } = await requireRoomAccess(roomId, senderId, "owner");
+            await requireOpenProjectRoom(projectId);
             const invitation = {
                 senderId: new mongoose.Types.ObjectId(senderId),
                 reciverId: new mongoose.Types.ObjectId(reciverId),
@@ -41,6 +44,7 @@ export class InvitationService implements IInvitationService {
                 throw new HttpError(400, "Maximum number of collaborators reached for this room. Please upgrade your plan");
             }
 
+            const saved = await this._invitationRepository.create(invitation);
             Promise.resolve().then(async () => {
                 try {
                     const reciverMail = (await this._userRepository.findById(reciverId))?.email;
@@ -53,7 +57,7 @@ export class InvitationService implements IInvitationService {
                 }
             });
 
-            return await this._invitationRepository.create(invitation);
+            return saved;
         } catch (error) {
             if (error instanceof HttpError) {
                 throw error

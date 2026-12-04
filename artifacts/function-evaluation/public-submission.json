@@ -1,6 +1,0 @@
-{
-  "checks": [
-    "Submitting without Run Code populates public statuses and persists them across refresh"
-  ],
-  "errors": []
-}

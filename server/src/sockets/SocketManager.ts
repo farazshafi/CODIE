@@ -15,19 +15,17 @@ import { MessageEvents } from './events/MessageEvents';
 import { RequestEvents } from './events/RequestEvents';
 import { UserEvents } from './events/UserEvents';
 import { WebRTCEvents } from './events/WebRTCEvents';
-import { editorService, roomSocketService, messageService, userSocketService, userSocketRepository, onlineUserRepository, socketEventPublisher, userService, collaborationDocumentManager, classroomWorkspaceService, classroomMessageService } from '../container';
+import { editorService, roomSocketService, messageService, userSocketService, userSocketRepository, onlineUserRepository, socketEventPublisher, collaborationDocumentManager, classroomWorkspaceService, classroomMessageService } from '../container';
 import { IEventHandler } from './events/EventHandler';
 import redis from '../config/redis';
 import { logger } from '../utils/logger';
 import { getAllowedOrigins, isOriginAllowed } from '../config/origins';
-import jwt from 'jsonwebtoken';
-import { ENV } from '../config/env';
+import { authenticateSession } from '../services/UserSessions';
 import { ClassroomEvents } from './events/ClassroomEvents';
 import { classroomRepository, classroomService, classroomPresenceRepository, classroomMediaService } from '../container';
 import { ClassroomWorkspaceEvents } from './events/ClassroomWorkspaceEvents';
 import { ClassroomMediaEvents } from './events/ClassroomMediaEvents';
 
-type AccessTokenPayload = jwt.JwtPayload & { id?: string };
 
 export class SocketManager {
     private io: Server;
@@ -89,17 +87,11 @@ export class SocketManager {
                     return next(new Error('Authentication required'));
                 }
 
-                const payload = jwt.verify(token, ENV.ACCESS_TOKEN_SECRET) as AccessTokenPayload;
-                if (!payload.id) return next(new Error('Invalid access token'));
-
-                const blacklisted = await redis.get(`blacklist:${token}`);
-                if (blacklisted) return next(new Error('Access token revoked'));
-
-                const user = await userService.findUserById(payload.id);
-                if (!user || user.isBlocked) return next(new Error('User is not allowed to connect'));
-
-                socket.data.userId = payload.id.toString();
-                socket.data.userName = user.name;
+                const payload = await authenticateSession(token);
+                socket.data.userId = payload.id;
+                socket.data.userName = payload.name;
+                socket.data.sessionId = payload.sid;
+                socket.data.expiresAt = payload.exp * 1000;
                 next();
             } catch {
                 next(new Error('Invalid or expired access token'));
@@ -111,28 +103,36 @@ export class SocketManager {
         this.io.on('connection', async (socket: Socket) => {
             logger.info({ socketId: socket.id }, "New client connected");
 
+            if (socket.data.sessionId) socket.join("auth:session:" + socket.data.sessionId);
+            const expiry = setTimeout(() => {
+                socket.emit("auth:expired");
+                socket.disconnect();
+            }, Math.max(0, socket.data.expiresAt - Date.now()));
+            socket.once("disconnect", () => clearTimeout(expiry));
+
             // Clients may emit joins before asynchronous Redis registration completes.
             this._eventHandlers.forEach(handler => handler.register(socket));
             const initialUserId = socket.data.userId;
-            if (initialUserId) {
-                socket.join(`user:${initialUserId}`);
-                await this._userSocketRepository.add(initialUserId, socket.id);
-                logger.info({ userId: initialUserId, socketId: socket.id }, "User auto-registered and joined user room via auth handshake");
-            }
-
             socket.on('disconnect', async () => {
                 const userId = socket.data.userId || await this._userSocketRepository.getUserId(socket.id);
                 if (userId) {
                     // Notify other services about the disconnection
                     this._eventHandlers.forEach(handler => {
                         if (handler.onDisconnect) {
-                            handler.onDisconnect(socket);
+                            void Promise.resolve(handler.onDisconnect(socket)).catch(error => logger.warn({ err: error }, "Socket cleanup failed"));
                         }
                     });
-                    await this._userSocketRepository.remove(socket.id);
+                    await this._userSocketRepository.remove(socket.id).catch(error => logger.warn({ err: error }, "Socket registration cleanup failed"));
                     logger.info({ userId, socketId: socket.id }, "User disconnected");
                 }
             });
+            if (initialUserId) {
+                await socket.join("user:" + initialUserId);
+                try {
+                    await this._userSocketRepository.add(initialUserId, socket.id);
+                    if (!socket.connected) await this._userSocketRepository.remove(socket.id);
+                } catch (error) { logger.warn({ err: error }, "Socket registration failed"); }
+            }
         });
     }
 }

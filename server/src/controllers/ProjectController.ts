@@ -1,3 +1,4 @@
+import { requireProjectAccess } from "../services/projectAccess";
 import { Request, Response, NextFunction } from "express";
 import { IProjectService } from "../services/interface/IProjectService";
 import mongoose from "mongoose";
@@ -52,7 +53,8 @@ export class ProjectController {
     try {
       const { userId } = req.params
       const projects = await this._projectService.getProjectsByUserId(userId);
-      const response = new ApiResponse(HttpStatusCode.OK, projects, "succesfully Found Project")
+      const visible = userId === req.user.id ? projects : { ...projects, projects: projects.projects.map(({ _id, projectName, projectLanguage }) => ({ _id, projectName, projectLanguage })) };
+      const response = new ApiResponse(HttpStatusCode.OK, visible, "succesfully Found Project")
       res.status(response.statusCode).json(response)
     } catch (err) {
       next(err);
@@ -63,6 +65,7 @@ export class ProjectController {
     try {
       const { roomId } = req.params;
       const projectId = await this._projectService.getProjectByRoomId(roomId);
+      await requireProjectAccess(projectId, req.user.id);
       const response = new ApiResponse(HttpStatusCode.OK, projectId, "succesfully Project Found")
       res.status(response.statusCode).json(response)
     } catch (err) {
@@ -73,8 +76,9 @@ export class ProjectController {
   getSavedCode = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
+      const role = await requireProjectAccess(id, req.user.id);
       const updatedCode = await this._projectService.getSavedCode(id);
-      const response = new ApiResponse(HttpStatusCode.OK, { success: true, data: updatedCode }, "succesfully Found Saved code")
+      const response = new ApiResponse(HttpStatusCode.OK, { success: true, data: updatedCode, role }, "succesfully Found Saved code")
       res.status(response.statusCode).json(response)
     } catch (err) {
       next(err);
@@ -84,7 +88,7 @@ export class ProjectController {
   deleteProject = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
-      const result = await this._projectService.deleteProject(id);
+      const result = await this._projectService.deleteProject(id, req.user.id);
       const response = new ApiResponse(HttpStatusCode.OK, result, "succesfully Deleted project")
       res.status(response.statusCode).json(response)
     } catch (err) {
@@ -95,7 +99,7 @@ export class ProjectController {
   saveCode = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { code, projectId } = req.body;
-      const updatedCode = await this._projectService.saveCode(projectId, code);
+      const updatedCode = await this._projectService.saveCode(projectId, code, req.user.id);
       const response = new ApiResponse(HttpStatusCode.OK, { success: true, data: updatedCode }, "succesfully code saved")
       res.status(response.statusCode).json(response)
     } catch (err) {
@@ -111,12 +115,7 @@ export class ProjectController {
         res.status(HttpStatusCode.BAD_REQUEST).json({ message: "enabled must be a boolean" });
         return;
       }
-      const project = await this._projectService.getProjectById(id);
-      if (project.userId.toString() !== req.user.id) {
-        res.status(HttpStatusCode.FORBIDDEN).json({ message: "Only the project owner can change collaboration mode" });
-        return;
-      }
-      const updated = await this._projectService.setCollaborationEnabled(id, enabled);
+      const updated = await this._projectService.setCollaborationEnabled(id, enabled, req.user.id);
       res.status(HttpStatusCode.OK).json({ success: true, data: updated });
     } catch (err) { next(err); }
   };
@@ -154,7 +153,7 @@ export class ProjectController {
       const { userId } = req.params
 
       const projects = await this._roomService.getContributedProjectsOld(userId)
-      const response = new ApiResponse(HttpStatusCode.OK, projects, "succesfully Found Contributed Project")
+      const response = new ApiResponse(HttpStatusCode.OK, userId === req.user.id ? projects : projects.map(({ _id, projectName, projectLanguage }) => ({ _id, projectName, projectLanguage })), "Contributed projects fetched")
       res.status(response.statusCode).json(response)
     } catch (error) {
       next(error)
@@ -166,7 +165,7 @@ export class ProjectController {
       const { userId } = req.params
 
       const projects = await this._roomService.getContributedProjectsDetailsByUserId(userId)
-      const response = new ApiResponse(HttpStatusCode.OK, projects, "succesfully Found Contributed Project")
+      const response = new ApiResponse(HttpStatusCode.OK, userId === req.user.id ? projects : { ...projects, projects: projects.projects.map(({ projectId, createdAt }: { projectId?: unknown; createdAt?: Date }) => ({ projectId, createdAt })) }, "Contributions fetched")
       res.status(response.statusCode).json(response)
     } catch (error) {
       next(error)

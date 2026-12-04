@@ -1,4 +1,4 @@
-import * as Y from "yjs";
+import { HttpError } from "../../utils/HttpError";
 import { Socket } from "socket.io";
 import { IEventHandler } from "./EventHandler";
 import { IEditorService } from "../services/interface/IEditorService";
@@ -29,8 +29,14 @@ export class YjsCollaborationEvents implements IEventHandler {
         socket.on("collab:request-sync", (data: ProjectEvent) => {
             this.runSafely(socket, () => this.handleSyncRequest(data, socket));
         });
-        socket.on("collab:update", (data: YjsUpdateEvent) => {
-            this.runSafely(socket, () => this.handleUpdate(data, socket));
+        socket.on("collab:update", (data: YjsUpdateEvent, acknowledge?: unknown) => {
+            const ack = typeof acknowledge === "function" ? acknowledge : undefined;
+            void this.handleUpdate(data, socket).then(ok => ack?.({ ok })).catch(error => {
+                logger.warn({ err: error }, "Project update failed");
+                const retryable = !(error instanceof HttpError) || error.statusCode >= 500;
+                ack?.({ ok: false, retryable });
+                if (!ack) socket.emit("collaboration-error", { message: "Could not save this edit" });
+            });
         });
     }
 
@@ -44,10 +50,12 @@ export class YjsCollaborationEvents implements IEventHandler {
             return;
         }
 
-        const document = await this.documents.get(projectId);
+        const document = await this.documents.syncProject(projectId);
+        if (!socket.rooms.has(projectId)) return;
+        if (!await this.editorService.getProjectRole(projectId, userId)) return;
         socket.emit("collab:sync-state", {
             projectId,
-            state: Y.encodeStateAsUpdate(document.doc),
+            state: document.state,
             language: document.language,
         });
         socket.emit("collab:awareness-sync", {
@@ -56,26 +64,31 @@ export class YjsCollaborationEvents implements IEventHandler {
         });
     }
 
-    private async handleUpdate(data: YjsUpdateEvent, socket: Socket): Promise<void> {
+    private async handleUpdate(data: YjsUpdateEvent, socket: Socket): Promise<boolean> {
         const projectId = this.getJoinedProject(data, socket);
         const userId = socket.data.userId as string | undefined;
-        if (!projectId || !userId) return;
-        if (!await this.isEnabled(socket, projectId)) return;
-        if (!this.consumeUpdateLimit(socket)) return;
+        if (!projectId || !userId) return false;
+        if (!await this.isEnabled(socket, projectId)) return false;
+        if (!this.consumeUpdateLimit(socket)) return false;
 
         const update = this.asUint8Array(data.update);
         if (!update || update.byteLength === 0 || update.byteLength > MAX_UPDATE_BYTES) {
             socket.emit("collaboration-error", { message: "Invalid or oversized Yjs update" });
-            return;
+            return false;
         }
 
         const role = await this.editorService.getCachedProjectRole(projectId, userId);
         if (role !== "owner" && role !== "editor") {
             socket.emit("collaboration-error", { message: "You do not have permission to edit this project" });
-            return;
+            return false;
         }
 
-        await this.documents.acceptUpdate(projectId, update);
+        await this.documents.acceptUpdate(projectId, update, async () => {
+            if (!socket.rooms.has(projectId)) return false;
+            const currentRole = await this.editorService.getProjectRole(projectId, userId);
+            return currentRole === "owner" || currentRole === "editor";
+        }, this.labEnabled);
+        return true;
     }
 
     private async isEnabled(socket: Socket, projectId: string): Promise<boolean> {
@@ -89,7 +102,7 @@ export class YjsCollaborationEvents implements IEventHandler {
     }
 
     private getJoinedProject(data: ProjectEvent, socket: Socket): string | null {
-        if (!data || typeof data.projectId !== "string" || data.projectId !== socket.data.projectId) {
+        if (!data || typeof data.projectId !== "string" || data.projectId !== socket.data.projectId || !socket.rooms.has(data.projectId)) {
             socket.emit("collaboration-error", { message: "Join the project before syncing its document" });
             return null;
         }

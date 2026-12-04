@@ -1,3 +1,5 @@
+import { requireRoomAccess, requireOpenProjectRoom, validateProjectId } from "../../services/projectAccess";
+import { withProjectLock } from "../../services/projectLock";
 import {entitlements} from '../../services/EntitlementService';
 import { IRoomRepository } from '../../repositories/interface/IRoomRepository';
 import { RequestData } from '../../types/roomTypes';
@@ -29,12 +31,16 @@ export class RoomSocketService implements IRoomSocketService {
 
     async handleJoinRequest(data: RequestData): Promise<{ requestId: string, ownerSocketId: string, ownerUserId?: string } | { error: string }> {
         const { roomId, userId } = data;
+        if (typeof roomId !== "string" || !/^[a-f0-9]{8}$/i.test(roomId)) return { error: "Invalid room code" };
 
+        if (typeof roomId !== "string" || !/^[a-f0-9]{8}$/i.test(roomId)) return { error: "Invalid room code" };
+        return withProjectLock("join:" + userId + ":" + roomId, async () => {
         const room = await this._roomRepository.findRoomById(roomId);
         if (!room) {
             return { error: "Room not found" };
         }
 
+        await requireOpenProjectRoom(String(room.projectId));
         const existingRequest = await this._requestRepository.findRequestByUserAndRoom(userId, roomId);
         if (existingRequest) {
             return { error: "You have already sent a request to join this room." };
@@ -75,113 +81,138 @@ export class RoomSocketService implements IRoomSocketService {
             ownerSocketId,
             ownerUserId: room.owner.toString()
         };
+        });
     }
 
-    async handleApproveUser(data: ApproveRequestData): Promise<ApproveUserResult> {
-        const room = await this._roomRepository.findRoomById(data.roomId);
-        if (!room) {
-            return { success: false, error: "Room not found!" };
-        }
+    async handleApproveUser(data: ApproveRequestData, actorId: string): Promise<ApproveUserResult> {
+        validateProjectId(data?.requestId);
+        return withProjectLock("request:" + data.requestId, async () => {
+            if (typeof data.roomId !== "string") return { success: false, error: "Invalid room code" };
+            const room = await this._roomRepository.findRoomById(data.roomId);
+            if (!room) {
+                return { success: false, error: "Room not found!" };
+            }
 
-        const request = await this._requestRepository.getRequestById(data.requestId);
-        if (!request || request.roomId.toString() !== data.roomId) {
-            return { success: false, error: "Invalid request!" };
-        }
+            const request = await this._requestRepository.getRequestById(data.requestId);
+            if (String(room.owner) !== actorId || !request || request.status !== "pending" || request.roomId !== data.roomId) {
+                return { success: false, error: "Invalid request!" };
+            }
 
-        const requestedUser = request.senderId.toString();
+            const projectId = String(room.projectId);
+            return withProjectLock(projectId, async () => {
+            await requireOpenProjectRoom(projectId);
+            const requestedUser = request.senderId.toString();
 
-        if (room.collaborators.some(c => c.user?.toString() === requestedUser)) {
-            return { success: false, error: "User is already a collaborator." };
-        }
-
-        const updatedRoom = await this._roomRepository.addUserToCollabrators(
-            requestedUser,
-            data.roomId
-        );
+            const updatedRoom = await this._roomRepository.addUserToCollabrators(
+                requestedUser,
+                data.roomId
+            );
 
 
-        await this._requestRepository.updateRequestStatus(
-            "accepted",
-            data.requestId,
-        );
+            await this._requestRepository.updateRequestStatus(
+                "accepted",
+                data.requestId,
+            );
 
-        if (!updatedRoom) {
-            return { success: false, error: "Failed to update room." };
-        }
+            if (!updatedRoom) {
+                return { success: false, error: "Failed to update room." };
+            }
 
-        return {
-            success: true,
-            approvedUserId: requestedUser,
-            roomId: data.roomId,
-            projectId: room.projectId.toString()
-        };
+            return {
+                success: true,
+                approvedUserId: requestedUser,
+                roomId: data.roomId,
+                projectId,
+            };
+            });
+        });
     }
 
-    async handleRejectUser(data: { requestId: string }): Promise<RejectUserResult> {
+    async handleRejectUser(data: { requestId: string }, actorId: string): Promise<RejectUserResult> {
+        validateProjectId(data?.requestId);
+        return withProjectLock("request:" + data.requestId, async () => {
 
-        const request = await this._requestRepository.getRequestById(data.requestId);
-        const requestedUser = request.senderId.toString();
+            const request = await this._requestRepository.getRequestById(data.requestId);
+            if (!request || request.status !== "pending") return { success: false, error: "Request is no longer pending" };
+            await requireRoomAccess(request.roomId, actorId, "owner");
+            const requestedUser = request.senderId.toString();
 
+            const updatedRoom = await this._requestRepository.updateRequestStatus(
+                "rejected",
+                data.requestId,
+            );
 
-        const updatedRoom = await this._requestRepository.updateRequestStatus(
-            "rejected",
-            data.requestId,
-        );
+            if (!updatedRoom) {
+                return { success: false, error: "Failed to update room." };
+            }
 
-        if (!updatedRoom) {
-            return { success: false, error: "Failed to update room." };
-        }
-
-        return {
-            success: true,
-            rejectedUserId: requestedUser,
-        };
+            return {
+                success: true,
+                rejectedUserId: requestedUser,
+            };
+        });
     }
 
-    async handleApproveInvitation(data: { invitationId: string; roomId: string; }): Promise<ApproveInvitationResult> {
-        const invitation = await this._invitationRepository.findById(data.invitationId)
-        const senderId = invitation.senderId.toString()
-        const reciverId = invitation.reciverId.toString()
-        const reciverName = (await this._userRepository.findById(reciverId)).name
+    async handleApproveInvitation(data: { invitationId: string; roomId: string }, actorId: string): Promise<ApproveInvitationResult> {
+        validateProjectId(data?.invitationId);
+        return withProjectLock("invitation:" + data.invitationId, async () => {
+            const invitation = await this._invitationRepository.findById(data.invitationId)
+            if (!invitation || invitation.status !== "pending" || String(invitation.reciverId) !== actorId) {
+                return { success: false, error: "Invitation is unavailable" };
+            }
+            const senderId = invitation.senderId.toString()
+            const reciverId = invitation.reciverId.toString()
+            const reciverName = (await this._userRepository.findById(reciverId)).name
 
-        const addUser = await this._roomRepository.addUserToCollabrators(reciverId, data.roomId)
-        if (!addUser) {
-            return { success: false, error: "Failed to add user to collabration" }
-        }
+            if (data.roomId !== invitation.roomId) return { success: false, error: "Invalid invitation room" };
+            const { projectId } = await requireRoomAccess(invitation.roomId, senderId, "owner");
+            return withProjectLock(projectId, async () => {
+            await requireOpenProjectRoom(projectId);
+            const addUser = await this._roomRepository.addUserToCollabrators(reciverId, invitation.roomId)
+            if (!addUser) {
+                return { success: false, error: "Failed to add user to collabration" }
+            }
 
-        const updatedRoom = await this._invitationRepository.updateStatus(invitation._id as string, "accepted")
-        const projectId = await (await this._roomRepository.getProjectIdByRoomId(invitation.roomId)).projectId.toString()
-        if (!updatedRoom) {
-            return { success: false, error: "Failed to update room." };
-        }
+            const updatedRoom = await this._invitationRepository.updateStatus(invitation._id as string, "accepted")
+            if (!updatedRoom) {
+                return { success: false, error: "Failed to update room." };
+            }
 
-        return {
-            success: true,
-            senderId,
-            roomId: invitation.roomId,
-            reciverName,
-            projectId: projectId
-        };
+            return {
+                success: true,
+                senderId,
+                roomId: invitation.roomId,
+                reciverName,
+                projectId,
+            };
+            });
+        });
     }
 
-    async handleRejectInvitation(data: { invitationId: string; }): Promise<ApproveInvitationResult> {
-        const invitation = await this._invitationRepository.findById(data.invitationId)
-        const senderId = invitation.senderId.toString()
-        const reciverId = invitation.reciverId.toString()
+    async handleRejectInvitation(data: { invitationId: string }, actorId: string): Promise<ApproveInvitationResult> {
+        validateProjectId(data?.invitationId);
+        return withProjectLock("invitation:" + data.invitationId, async () => {
+            const invitation = await this._invitationRepository.findById(data.invitationId)
+            if (!invitation || invitation.status !== "pending" || String(invitation.reciverId) !== actorId) {
+                return { success: false, error: "Invitation is unavailable" };
+            }
+            const senderId = invitation.senderId.toString()
+            const reciverId = invitation.reciverId.toString()
 
-        const reciverName = (await this._userRepository.findById(reciverId)).name
+            const reciverName = (await this._userRepository.findById(reciverId)).name
 
-        const updatedRoom = await this._invitationRepository.updateStatus(invitation._id as string, "rejected")
+            const updatedRoom = await this._invitationRepository.updateStatus(invitation._id as string, "rejected")
 
-        if (!updatedRoom) {
-            return { success: false, error: "Failed to update room." };
-        }
+            if (!updatedRoom) {
+                return { success: false, error: "Failed to update room." };
+            }
 
-        return {
-            success: true,
-            senderId,
-            roomId: invitation.roomId,
-            reciverName,
-        };
+            return {
+                success: true,
+                senderId,
+                roomId: invitation.roomId,
+                reciverName,
+            };
+        });
     }
 }

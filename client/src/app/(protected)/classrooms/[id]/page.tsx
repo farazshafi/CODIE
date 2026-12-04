@@ -348,7 +348,7 @@ export default function ClassroomPage() {
           {isEnded && <p role="status" className="mb-4 rounded-xl border border-white/10 bg-white/[0.02] p-4 text-sm text-slate-400">No exam was conducted in this classroom.</p>}
         {!isPracticeOpen && <div className="mb-3"><p className="text-sm font-semibold">Teaching workspace</p><p className="mt-0.5 text-xs text-gray-500">Shared classroom editor · {isEnded ? "Read only" : "Live"}</p></div>}
         {isPracticeOpen && <div className="mb-3"><p className="text-sm font-semibold">Independent practice</p><p className="mt-0.5 text-xs text-gray-500">Private to you · Classroom communication stays live</p></div>}
-        <div className={`${isPracticeOpen ? "hidden" : "flex"} min-h-0 flex-1`}><TeachingWorkspace classroomId={id} userId={user?.id} isTeacher={Boolean(isTeacher)} isEnded={isEnded} onOpenPractice={!isTeacher ? () => { setHasOpenedPractice(true); setIsPracticeOpen(true); } : undefined} /></div>
+        <div className={`${isPracticeOpen ? "hidden" : "flex"} min-h-0 flex-1`}><TeachingWorkspace key={`${id}:${user?.id ?? ""}`} classroomId={id} userId={user?.id} isTeacher={Boolean(isTeacher)} isEnded={isEnded} onOpenPractice={!isTeacher ? () => { setHasOpenedPractice(true); setIsPracticeOpen(true); } : undefined} /></div>
         {!isTeacher && hasOpenedPractice && <PracticeWorkspace classroomId={id} isActive={isPracticeOpen} onTeaching={() => setIsPracticeOpen(false)} isEnded={isEnded} />}
       </main>}
 

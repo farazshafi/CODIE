@@ -159,13 +159,9 @@ const Page = () => {
     const handleGoogleSignIn = async () => {
         try {
             const { user } = await signInWithPopup(auth, gProvider)
-            const { email } = user
-
-            if (email) {
-                googleMutate({ email })
-            }
-        } catch (err) {
-            console.log("Google Sign In Error: ", err)
+            googleMutate({ credential: await user.getIdToken() });
+        } catch {
+            toast.error("Google sign-in could not be completed.");
         }
     }
 

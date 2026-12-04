@@ -1,3 +1,5 @@
+import { withClassroomLock } from "../../services/classroomLock";
+import { HttpError } from "../../utils/HttpError";
 import { Socket } from "socket.io";
 import { IEventHandler } from "./EventHandler";
 import { ClassroomRepository } from "../../repositories/ClassroomRepository";
@@ -14,6 +16,7 @@ export class ClassroomEvents implements IEventHandler {
     private readonly repo: ClassroomRepository,
     private readonly publisher: SocketEventPublisher,
     private readonly presence: ClassroomPresenceRepository,
+    private readonly lock = withClassroomLock,
   ) { }
 
   register(socket: Socket): void {
@@ -31,10 +34,14 @@ export class ClassroomEvents implements IEventHandler {
       })().catch(() => undefined);
     });
     socket.on("classroom:subscribe", (data: { classroomId?: string }, ack?: (result: unknown) => void) => {
-      void this.subscribe(socket, data?.classroomId, ack);
+      const id = typeof data?.classroomId === "string" ? data.classroomId.toLowerCase() : undefined;
+      void this.subscribe(socket, id, ack).catch(error => {
+        ack?.({ ok: false, error: error instanceof HttpError ? error.message : "Could not subscribe to the classroom" });
+      });
     });
     socket.on("classroom:unsubscribe", (data: { classroomId?: string }) => {
-      void this.unsubscribe(socket, data?.classroomId);
+      const id = typeof data?.classroomId === "string" ? data.classroomId.toLowerCase() : undefined;
+      void this.unsubscribe(socket, id).catch(() => undefined);
     });
   }
 
@@ -45,23 +52,34 @@ export class ClassroomEvents implements IEventHandler {
 
   private async subscribe(socket: Socket, classroomId: string | undefined, ack?: (result: unknown) => void) {
     const userId = socket.data.userId as string | undefined;
-    if (!userId || !classroomId || !(await this.service.canAccess(classroomId, userId))) {
+    if (!userId || !classroomId || !/^[a-f0-9]{24}$/.test(classroomId)) {
       ack?.({ ok: false, error: "You do not have access to this classroom" });
       return;
     }
-    const priorRoom = (socket.data as ClassroomSocketData).classroomId;
-    if (priorRoom && priorRoom !== classroomId) await this.unsubscribe(socket, priorRoom);
 
-    const priorUsers = new Set(await this.presence.onlineUserIds(classroomId));
-    await this.presence.add(classroomId, socket.id, userId);
-    await socket.join(`classroom:${classroomId}`);
-    (socket.data as ClassroomSocketData).classroomId = classroomId;
-    socket.data.classroomRooms = [...new Set([...(socket.data.classroomRooms as string[] || []), classroomId])];
-    if (!priorUsers.has(userId)) {
-      this.publisher.publishClassroomEvent(classroomId, "classroom:participant-joined", { classroomId, userId });
-      await this.repo.markSeen(classroomId, userId);
-    }
-    socket.emit("classroom:state", await this.service.get(classroomId, userId));
+    await this.lock(classroomId, async () => {
+      if (!socket.connected || !(await this.service.canAccess(classroomId, userId))) {
+        throw new HttpError(403, "You do not have access to this classroom");
+      }
+      const priorRoom = (socket.data as ClassroomSocketData).classroomId;
+      if (priorRoom && priorRoom !== classroomId) await this.unsubscribe(socket, priorRoom);
+
+      try {
+        const wasOnline = await this.presence.isOnline(classroomId, userId);
+        await this.presence.add(classroomId, socket.id, userId);
+        await socket.join(`classroom:${classroomId}`);
+        const state = await this.service.get(classroomId, userId);
+        if (!socket.connected) throw new Error("Socket disconnected while subscribing");
+        if (!wasOnline) await this.repo.markSeen(classroomId, userId);
+        (socket.data as ClassroomSocketData).classroomId = classroomId;
+        socket.data.classroomRooms = [...new Set([...(socket.data.classroomRooms as string[] || []), classroomId])];
+        if (!wasOnline) this.publisher.publishClassroomEvent(classroomId, "classroom:participant-joined", { classroomId, userId });
+        socket.emit("classroom:state", state);
+      } catch (error) {
+        await Promise.allSettled([this.unsubscribe(socket, classroomId), this.presence.remove(classroomId, socket.id)]);
+        throw error;
+      }
+    });
     ack?.({ ok: true });
   }
 

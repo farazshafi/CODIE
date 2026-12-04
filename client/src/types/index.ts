@@ -17,6 +17,7 @@ export interface CodeEditorState {
     executionResult: ExecutionResult | null;
 
     setEditor: (editor: monaco.editor.IStandaloneCodeEditor) => void;
+    clearEditor: (editor: CodeEditorState["editor"]) => void;
     getCode: () => string;
     setLanguage: (language: string) => void;
     setTheme: (theme: string) => void;

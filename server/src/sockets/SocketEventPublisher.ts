@@ -31,8 +31,22 @@ export class SocketEventPublisher {
         this.redisClients = [];
     }
 
+    private disconnectAuthRoom(room: string) {
+        this.io?.to(room).emit("auth:expired");
+        this.io?.in(room).disconnectSockets(true);
+    }
+
+    disconnectAuthSession(id: string) { this.disconnectAuthRoom("auth:session:" + id); }
+
+    disconnectAuthUser(id: string) { this.disconnectAuthRoom("user:" + id); }
+
     attach(io: Server): void {
         this.io = io;
+    }
+
+    resetProjectRoom(projectId: string, event: "project:mode-changed" | "project:deleted", enabled?: boolean): void {
+        this.io?.to(projectId).emit(event, { projectId, enabled });
+        this.io?.in(projectId).socketsLeave(projectId);
     }
 
     publishPermissionChange(projectId: string, userId: string, role: "owner" | "editor" | "viewer" | null): void {
@@ -46,7 +60,10 @@ export class SocketEventPublisher {
         });
         this.io?.to(`user:${userId}`).emit("refetch-permission");
         this.io?.to(projectId).emit("refetch-permission");
-        if (!role) this.io?.in(`user:${userId}`).socketsLeave(projectId);
+        if (!role) {
+            this.io?.in(`user:${userId}`).socketsLeave(projectId);
+            this.io?.to(projectId).emit("webrtc:user-left-huddle", { projectId, userId });
+        }
         if (role === "viewer") this.io?.to(projectId).emit("cursor-remove", { userId });
     }
 

@@ -47,12 +47,12 @@ const Page = () => {
   const { mutate, isLoading } = useMutationHook(registerUserApi, {
     onSuccess: (data) => {
       toast.info(data.message || "OTP sent to email");
-      localStorage.setItem("tempMail", email)
+      sessionStorage.setItem("registrationChallenge", data.data.challengeId)
+      sessionStorage.setItem("registrationOtpTiming", JSON.stringify(data.data))
       router.push(`/otp?redirect=${encodeURIComponent(getAuthReturnPath())}`);
     },
 
     onError: (e: ApiError) => {
-      console.log("registration error: ", e);
       const errors = e?.response?.data?.errors;
       let message = "Registration failed";
       if (Array.isArray(errors)) {
@@ -78,7 +78,7 @@ const Page = () => {
       setUser({
         email: data.data.email,
         name: data.data.name,
-        token: data.accessToken,
+        token: data.data.accessToken,
         avatar: data.data.avatar,
         id: data.data.id,
         isAdmin: data.data.isAdmin,
@@ -124,17 +124,9 @@ const Page = () => {
   const handleGoogleSignIn = async () => {
     try {
       const { user } = await signInWithPopup(auth, gProvider);
-      const { displayName, email, uid, photoURL } = user;
-      if (email && displayName) {
-        googleAuthMutate({
-          email,
-          name: displayName,
-          googleId: uid,
-          avatarUrl: photoURL ? photoURL : "",
-        })
-      }
-    } catch (error) {
-      console.error("Google Sign In Error: ", error);
+      googleAuthMutate({ credential: await user.getIdToken() });
+    } catch {
+      toast.error("Google sign-in could not be completed.");
     }
   }
 

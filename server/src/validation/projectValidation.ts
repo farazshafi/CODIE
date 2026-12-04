@@ -14,7 +14,7 @@ export const LanguagesEnum = z.enum([
 ]);
 
 export const createProjectSchema = z.object({
-    projectName: z.string().min(3).max(50),
+    projectName: z.string().trim().min(3).max(50),
     projectLanguage: LanguagesEnum,
-    projectCode: z.string()
+    projectCode: z.string().max(80_000)
 });

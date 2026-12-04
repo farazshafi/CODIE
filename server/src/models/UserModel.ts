@@ -1,5 +1,5 @@
-import mongoose, { Schema, Document } from "mongoose";
-import bcrypt from "bcryptjs";
+import mongoose, { Schema, Document, Model } from "mongoose";
+import { hashPassword, comparePassword } from "../utils/password";
 
 export interface IUserBase {
     name: string;
@@ -8,6 +8,8 @@ export interface IUserBase {
     isAdmin: boolean;
     isBlocked: boolean;
     googleId?: string;
+    googleSubject?: string;
+    authVersion?: number;
     avatarUrl: string;
     bio?: string;
     github: string;
@@ -35,7 +37,7 @@ const userSchema: Schema = new mongoose.Schema(
         password: {
             type: String,
             required: function (this: IUser) {
-                return !this.googleId;
+                return !this.googleId && !this.googleSubject;
             },
         },
         isAdmin: {
@@ -50,6 +52,10 @@ const userSchema: Schema = new mongoose.Schema(
             type: String,
             default: null,
         },
+        googleSubject: { type: String, unique: true, sparse: true },
+        authVersion: { type: Number, default: 0 },
+        resetTokenHash: { type: String, select: false },
+        resetExpiresAt: { type: Date, select: false },
         avatarUrl: {
             type: String,
             default: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTcDdrIJuxsoeWIjwPqSfcL9PFqVdc5-F6Urm4CjOcfCMPH752K-36Xj0tjyazZqKWWk8g"
@@ -76,19 +82,18 @@ const userSchema: Schema = new mongoose.Schema(
 
 // password hashing middleware
 userSchema.pre<IUser>("save", async function (next) {
-    if (!this.isModified("password") || !this.password) {
+    if (this.$locals.passwordPreHashed || !this.isModified("password") || !this.password) {
         return next();
     }
-    const salt = await bcrypt.genSalt(10);
-    this.password = await bcrypt.hash(this.password, salt);
+    this.password = await hashPassword(this.password);
     next();
 });
 
 // Password comparison method
 userSchema.methods.comparePassword = async function (candidatePassword: string): Promise<boolean> {
     if (!this.password) return false;
-    return bcrypt.compare(candidatePassword, this.password);
+    return comparePassword(candidatePassword, this.password);
 };
 
-export const UserModel = mongoose.models.User || mongoose.model<IUser>('User', userSchema);
+export const UserModel: Model<IUser> = mongoose.models.User || mongoose.model<IUser>('User', userSchema);
 export default UserModel;

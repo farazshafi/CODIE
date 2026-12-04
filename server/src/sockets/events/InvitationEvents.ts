@@ -1,3 +1,5 @@
+import { InvitationModel } from "../../models/InvitationModel";
+import { requireRoomAccess } from "../../services/projectAccess";
 
 import { Server, Socket } from 'socket.io';
 import { IEventHandler } from './EventHandler';
@@ -27,17 +29,16 @@ export class InvitationEvents implements IEventHandler {
 
     private async _handleApproveInvitation(data: { invitationId: string, roomId: string, projectId: string }, socket: Socket): Promise<void> {
         try {
-            const userId = socket.data.userId || await this._userSocketRepository.getUserId(socket.id);
+            const userId = socket.data.userId as string;
             if (!userId) throw new Error("Unauthorized");
 
-            const result = await this._roomSocketService.handleApproveInvitation(data);
+            const result = await this._roomSocketService.handleApproveInvitation(data, userId);
             if (result.error) {
                 socket.emit("error", result.error);
                 return;
             }
 
             if (result.senderId) {
-                const userSocketId = await this._userSocketRepository.getSocketId(result.senderId);
                 this.io.to(`user:${result.senderId}`).emit("join-invitation-approved", {
                     message: `${result.reciverName} has accepted Invitation`,
                     roomId: result.roomId
@@ -47,16 +48,7 @@ export class InvitationEvents implements IEventHandler {
                     action: "accepted"
                 });
 
-                if (userSocketId && result.reciverName) {
-                    this.io.to(userSocketId).emit("join-invitation-approved", {
-                        message: `${result.reciverName} has accepted Invitation`,
-                        roomId: result.roomId
-                    });
-                    this.io.to(userSocketId).emit("notification-received", {
-                        type: "invitation",
-                        action: "accepted"
-                    });
-                }
+
 
                 socket.emit("notification-received", {
                     type: "invitation",
@@ -82,10 +74,10 @@ export class InvitationEvents implements IEventHandler {
 
     private async _handleRejectInvitation(data: { invitationId: string, roomId: string }, socket: Socket): Promise<void> {
         try {
-            const userId = socket.data.userId || await this._userSocketRepository.getUserId(socket.id);
+            const userId = socket.data.userId as string;
             if (!userId) throw new Error("Unauthorized");
 
-            const result = await this._roomSocketService.handleRejectInvitation(data);
+            const result = await this._roomSocketService.handleRejectInvitation(data, userId);
 
             if (result.error) {
                 socket.emit("error", result.error);
@@ -93,7 +85,6 @@ export class InvitationEvents implements IEventHandler {
             }
 
             if (result.senderId) {
-                const userSocketId = await this._userSocketRepository.getSocketId(result.senderId);
                 this.io.to(`user:${result.senderId}`).emit("join-invitation-rejected", {
                     message: `${result.reciverName} has rejected Invitation`,
                     roomId: result.roomId
@@ -103,16 +94,7 @@ export class InvitationEvents implements IEventHandler {
                     action: "rejected"
                 });
 
-                if (userSocketId && result.reciverName) {
-                    this.io.to(userSocketId).emit("join-invitation-rejected", {
-                        message: `${result.reciverName} has rejected Invitation`,
-                        roomId: result.roomId
-                    });
-                    this.io.to(userSocketId).emit("notification-received", {
-                        type: "invitation",
-                        action: "rejected"
-                    });
-                }
+
 
                 socket.emit("notification-received", {
                     type: "invitation",
@@ -128,11 +110,14 @@ export class InvitationEvents implements IEventHandler {
 
     private async _sendInvitation(data: { reciverId: string, roomId: string, senderName: string }, socket: Socket): Promise<void> {
         try {
-            const userId = socket.data.userId || await this._userSocketRepository.getUserId(socket.id);
+            const userId = socket.data.userId as string;
             if (!userId) throw new Error("Unauthorized");
 
+            await requireRoomAccess(data?.roomId, userId, "owner");
+            const invite = await InvitationModel.exists({ roomId: data.roomId, reciverId: data.reciverId, senderId: userId, status: "pending" });
+            if (!invite) return;
             this.io.to(`user:${data.reciverId}`).emit("recive-invitation", {
-                message: `You received an invitation from ${data.senderName} to join room: ${data.roomId}`,
+                message: `You received an invitation from ${socket.data.userName} to join room: ${data.roomId}`,
                 roomId: data.roomId,
                 senderId: userId
             });
@@ -141,18 +126,7 @@ export class InvitationEvents implements IEventHandler {
                 action: "received"
             });
 
-            const userSocketId = await this._userSocketRepository.getSocketId(data.reciverId);
-            if (userSocketId) {
-                this.io.to(userSocketId).emit("recive-invitation", {
-                    message: `You received an invitation from ${data.senderName} to join room: ${data.roomId}`,
-                    roomId: data.roomId,
-                    senderId: userId
-                });
-                this.io.to(userSocketId).emit("notification-received", {
-                    type: "invitation",
-                    action: "received"
-                });
-            }
+
 
             socket.emit("invitation-sent", {
                 message: "Invitation sent successfully",

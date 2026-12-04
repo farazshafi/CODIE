@@ -12,6 +12,8 @@ import { useSocket } from "@/context/SocketContext";
 import { toast } from "sonner";
 
 type SyncPayload = { classroomId: string; state: string; language: string; permission: "teacher" | "editor" | "viewer"; classroomStatus: "active" | "ended"; latestExecution?: ClassroomExecutionResult | null };
+type WorkspaceAck = { ok?: boolean; retryable?: boolean; error?: string };
+const BATCH_BYTES = 512 * 1024;
 const fromBase64 = (value: string) => Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
 const toBase64 = (value: Uint8Array) => btoa(Array.from(value, (byte) => String.fromCharCode(byte)).join(""));
 
@@ -28,26 +30,85 @@ export default function TeachingWorkspace({ classroomId, userId, isTeacher, isEn
   const bindingRef = useRef<MonacoBinding | null>(null);
   const [ready, setReady] = useState(false);
   const canEditRef = useRef(false);
+  const pending = useRef<Uint8Array[]>([]);
+  const inFlightBatch = useRef<{ count: number; update: string } | null>(null);
+  const flushEdits = useRef<() => void>(() => {});
   const canEdit = ready && isConnected && !isEnded && sync?.classroomStatus === "active" && (sync.permission === "teacher" || sync.permission === "editor");
   canEditRef.current = canEdit;
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
 
   useEffect(() => {
     const doc = docRef.current!;
-    const onUpdate = (update: Uint8Array, origin: unknown) => {
-      if (origin === "classroom-remote" || !socket?.connected || !canEditRef.current) return;
-      socket.emit("classroom:yjs:update", { classroomId, update: toBase64(update) }, (result: { ok?: boolean; error?: string }) => {
-        if (!result?.ok) toast.error(result?.error || "Your code change could not be saved.");
+    let active = true;
+    let synced = false;
+    let allowed = false;
+    let sending = false;
+    let failed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let joinTimer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (delay: number) => {
+      if (timer) return;
+      timer = setTimeout(() => { timer = undefined; flush(); }, delay);
+    };
+    const flush = () => {
+      if (!active || !synced || !allowed || !socket?.connected || sending || failed || !pending.current.length) return;
+      let batch = inFlightBatch.current;
+      if (!batch) {
+        let size = 0;
+        let count = 0;
+        for (const edit of pending.current) {
+          if (count && size + edit.byteLength > BATCH_BYTES) break;
+          size += edit.byteLength;
+          count++;
+        }
+        const update = Y.mergeUpdates(pending.current.slice(0, count));
+        if (update.byteLength > BATCH_BYTES) {
+          failed = true;
+          toast.error("This edit is too large to sync. Copy your code before leaving.", { id: "classroom-edit-sync" });
+          return;
+        }
+        batch = { count, update: toBase64(update) };
+        inFlightBatch.current = batch;
+      }
+      const { count, update } = batch;
+      sending = true;
+      socket.timeout(8000).emit("classroom:yjs:update", { classroomId, update }, (error: Error | null, ack?: WorkspaceAck) => {
+        if (!active) return;
+        sending = false;
+        if (ack?.ok) {
+          pending.current.splice(0, count);
+          inFlightBatch.current = null;
+          if (!pending.current.length) toast.dismiss("classroom-edit-sync");
+          schedule(0);
+        } else if (error || ack?.retryable) {
+          toast.error("Teaching edits are waiting to sync. Keep this tab open.", { id: "classroom-edit-sync" });
+          schedule(1000);
+        } else {
+          failed = true;
+          toast.error(ack?.error || "Your code change could not be saved.", { id: "classroom-edit-sync" });
+        }
       });
+    };
+    flushEdits.current = flush;
+    const onUpdate = (update: Uint8Array, origin: unknown) => {
+      if (origin === "classroom-remote" || !canEditRef.current) return;
+      pending.current.push(update);
+      schedule(120);
     };
     const onSync = (payload: SyncPayload) => {
       if (payload.classroomId !== classroomId) return;
       Y.applyUpdate(doc, fromBase64(payload.state), "classroom-remote");
+      synced = true;
+      allowed = payload.classroomStatus === "active" && payload.permission !== "viewer" && !isEnded;
+      failed = false;
+      canEditRef.current = allowed;
+      if (!allowed && pending.current.length) toast.error("Some edits are unsaved. Copy them before leaving.", { id: "classroom-edit-sync" });
+      flush();
       setSync(payload);
       setReady(true);
       setExecution(payload.latestExecution || null);
       setRunning(payload.latestExecution?.status === "running");
-      editorRef.current?.updateOptions({ readOnly: payload.classroomStatus === "ended" || (!isTeacher && payload.permission !== "editor") });
+      editorRef.current?.updateOptions({ readOnly: !allowed });
     };
     const onUpdateRemote = (payload: { documentId: string; update: string }) => {
       if (payload.documentId !== `classroom-workspace:${classroomId}:teaching`) return;
@@ -59,12 +120,14 @@ export default function TeachingWorkspace({ classroomId, userId, isTeacher, isEn
       void workspaceQuery.refetch();
       if (!isTeacher && payload.permission) {
         setSync((current) => current ? { ...current, permission: payload.permission! } : current);
-        if (payload.permission === "viewer") { canEditRef.current = false; editorRef.current?.updateOptions({ readOnly: true }); }
+        allowed = payload.permission === "editor" && !isEnded;
+        if (!allowed) { canEditRef.current = false; editorRef.current?.updateOptions({ readOnly: true }); }
+        if (allowed) { failed = false; flush(); }
       }
     };
     const onStarted = (payload: { classroomId: string }) => { if (payload.classroomId === classroomId) setRunning(true); };
     const onCompleted = (payload: { classroomId: string; result: ClassroomExecutionResult }) => { if (payload.classroomId === classroomId) { setRunning(false); setExecution(payload.result); } };
-    const onEnded = (payload: { classroom?: { _id?: string } }) => { if (!payload.classroom?._id || payload.classroom._id === classroomId) { setSync((current) => current ? { ...current, classroomStatus: "ended" } : current); editorRef.current?.updateOptions({ readOnly: true }); } };
+    const onEnded = (payload: { classroom?: { _id?: string } }) => { if (!payload.classroom?._id || payload.classroom._id === classroomId) { allowed = false; canEditRef.current = false; setSync((current) => current ? { ...current, classroomStatus: "ended" } : current); editorRef.current?.updateOptions({ readOnly: true }); } };
     socket?.on("classroom:yjs:sync", onSync);
     socket?.on("classroom:yjs:update", onUpdateRemote);
     socket?.on("classroom:permission:updated", onPermission);
@@ -72,12 +135,27 @@ export default function TeachingWorkspace({ classroomId, userId, isTeacher, isEn
     socket?.on("classroom:execution:completed", onCompleted);
     socket?.on("classroom:ended", onEnded);
     doc.on("update", onUpdate);
-    const disconnect = () => { setReady(false); canEditRef.current = false; editorRef.current?.updateOptions({ readOnly: true }); };
-    const reconnect = () => { setReady(false); socket?.emit("classroom:workspace:join", { classroomId }, (result: { ok?: boolean; error?: string }) => { if (!result?.ok) toast.error(result?.error || "Could not join the teaching workspace."); }); };
+    const disconnect = () => { synced = false; setReady(false); canEditRef.current = false; editorRef.current?.updateOptions({ readOnly: true }); };
+    const reconnect = () => {
+      disconnect();
+      socket?.timeout(8000).emit("classroom:workspace:join", { classroomId }, (error: Error | null, ack?: WorkspaceAck) => {
+        if (!active || !socket.connected) return;
+        if (error || ack?.retryable) joinTimer = setTimeout(reconnect, 1000);
+        else if (!ack?.ok) toast.error(ack?.error || "Could not join the teaching workspace.");
+      });
+    };
+    const warnUnsaved = (event: BeforeUnloadEvent) => {
+      if (pending.current.length) { event.preventDefault(); event.returnValue = ""; }
+    };
+    window.addEventListener("beforeunload", warnUnsaved);
     socket?.on("connect", reconnect);
     socket?.on("disconnect", disconnect);
     if (socket?.connected) reconnect();
     return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+      if (joinTimer) clearTimeout(joinTimer);
+      window.removeEventListener("beforeunload", warnUnsaved);
       doc.off("update", onUpdate);
       socket?.off("classroom:yjs:sync", onSync);
       socket?.off("classroom:yjs:update", onUpdateRemote);
@@ -88,7 +166,7 @@ export default function TeachingWorkspace({ classroomId, userId, isTeacher, isEn
       socket?.off("connect", reconnect);
       socket?.off("disconnect", disconnect);
       setReady(false);
-      socket?.emit("classroom:workspace:leave");
+      if (socket?.connected) socket.emit("classroom:workspace:leave");
 
     };
   // Recreate the connection lifecycle when class or shared socket changes.
@@ -123,7 +201,20 @@ export default function TeachingWorkspace({ classroomId, userId, isTeacher, isEn
   const runCode = async () => {
     if (!isTeacher || isEnded || running) return;
     setRunning(true);
-    try { const result = await executeClassroomCodeApi(classroomId); setExecution(result); }
+    try {
+      const deadline = Date.now() + 4000;
+      while (pending.current.length && socket?.connected && Date.now() < deadline) {
+        flushEdits.current();
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (pending.current.length) {
+        toast.error("Wait for teaching edits to sync before running code.");
+        setRunning(false);
+        return;
+      }
+      const result = await executeClassroomCodeApi(classroomId);
+      setExecution(result);
+    }
     catch (error) {
       const apiError = error as { response?: { data?: { message?: string } } };
       toast.error(apiError.response?.data?.message || "Could not run shared code."); setRunning(false);

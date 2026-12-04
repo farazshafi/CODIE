@@ -1,91 +1,31 @@
-import { toast } from "sonner";
-import API from "../lib/axiosInstance";
+import API, { withAuthCookieLock } from "../lib/axiosInstance";
 
-export const registerUserApi = async (userData: { email: string, name: string, password: string }) => {
-    const response = await API.post("/register", userData);
-    return response.data;
-}
+export const registerUserApi = async (userData: { email: string; name: string; password: string }) =>
+    (await API.post("/register", userData)).data;
 
-export const loginUserApi = async (userData: { email: string, password: string }) => {
-    const response = await API.post("/login", userData);
-    if (response.data?.isBlocked) {
-        toast.error("Uer is Blocked")
-        return
-    }
-    return response.data;
-}
+export const loginUserApi = async (userData: { email: string; password: string }) =>
+    withAuthCookieLock(async () => (await API.post("/login", userData)).data);
 
-export const logoutUserApi = async () => {
-    const response = await API.get("/logout");
-    if (response.data?.isBlocked) {
-        toast.error("Uer is Blocked")
-        return
-    }
-    return response.data;
-}
+export const logoutUserApi = async () =>
+    withAuthCookieLock(async () => (await API.post("/logout")).data);
 
-export const verifyOtpApi = async (userData: { email: string, otp: string }) => {
-    try {
-        const response = await API.post("/verify-otp", userData);
-        return response.data;
-    } catch (err) {
-        throw err;
-    }
-}
+export const verifyOtpApi = async (userData: { challengeId: string; otp: string }) =>
+    withAuthCookieLock(async () => (await API.post("/verify-otp", userData)).data);
 
-export const getResetLinkApi = async (userData: { email: string }) => {
-    try {
-        const response = await API.post("/reset-link", userData);
-        return response.data;
-    } catch (err) {
-        console.log(err);
-        throw err;
-    }
-}
+export const resendOtpApi = async (userData: { challengeId: string }) =>
+    (await API.post("/resend-otp", userData)).data;
 
-export const setNewPasswordApi = async (userData: { email: string, token: string, password: string }) => {
-    try {
-        const response = await API.post("/set-new-password", userData);
-        return response.data;
-    } catch (err) {
-        console.log(err);
-        throw err;
-    }
-}
+export const getResetLinkApi = async (userData: { email: string }) =>
+    (await API.post("/reset-link", userData)).data;
 
-export const resendOtpApi = async (userData: { email: string }) => {
-    try {
-        const response = await API.post("/resend-otp", userData);
-        return response.data;
-    } catch (err) {
-        console.log(err);
-        throw err;
-    }
-}
+export const setNewPasswordApi = async (userData: { email: string; token: string; password: string }) =>
+    (await API.post("/set-new-password", userData)).data;
 
-export const googleAuthRegisterApi = async (userData: { email: string, name: string, googleId: string, avatarUrl: string }) => {
-    try {
-        const response = await API.post("/google-auth-register", userData);
-        return response.data;
-    } catch (err) {
-        console.log("api error", err);
-        throw err;
-    }
-}
+export const googleAuthRegisterApi = async (userData: { credential: string }) =>
+    withAuthCookieLock(async () => (await API.post("/google-auth-register", userData)).data);
 
-export const googleAuthLoginApi = async (userData: { email: string }) => {
-    try {
-        const response = await API.post("/google-auth-login", userData);
-        if (response.data?.isBlocked) {
-            toast.error("Uer is Blocked")
-            return
-        }
-        return response.data;
-    } catch (err) {
-        console.log("api error", err);
-        throw err;
-    }
-}
+export const googleAuthLoginApi = async (userData: { credential: string }) =>
+    withAuthCookieLock(async () => (await API.post("/google-auth-login", userData)).data);
 
 export const searchUsersApi = async (data: { email: string, userId: string }) => {
     try {

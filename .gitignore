@@ -1,2 +1,15 @@
 node_modules
 k8s/secrets.yaml
+
+# Generated regression-test output (retain the harness source).
+/artifacts/
+/.codex-checks/**/*.png
+/.codex-checks/**/*.webm
+/.codex-checks/**/*.wav
+/.codex-checks/**/bundle.js
+/.codex-checks/**/bundle.css
+/.codex-checks/**/style.css
+/.codex-checks/**/runtime/
+/.codex-checks/**/*checks.json
+/.codex-checks/**/browser-result.json
+/.codex-checks/**/sessions.json

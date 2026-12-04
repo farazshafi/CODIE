@@ -23,8 +23,12 @@ interface ApiError extends Error {
 
 const Page = () => {
     const [otp, setOtp] = useState("");
-    const [timeLeft, setTimeLeft] = useState(60);
-    const [isResendDisabled, setIsResendDisabled] = useState(true);
+    const [expiresAt, setExpiresAt] = useState(0);
+    const [resendAt, setResendAt] = useState(0);
+    const [now, setNow] = useState(Date.now());
+    const isResendDisabled = now < resendAt;
+    const isExpired = now >= expiresAt;
+    const timeLeft = Math.max(0, Math.ceil((resendAt - now) / 1000));
     const [isRedirecting, setIsRedirecting] = useState(false);
 
     const router = useRouter();
@@ -32,8 +36,8 @@ const Page = () => {
     const setSubscription = useUserStore((state) => state.setSubscription)
     const user = useUserStore((state) => state.user);
 
-    const email = typeof window !== "undefined"
-        ? localStorage.getItem("tempMail")
+    const challengeId = typeof window !== "undefined"
+        ? sessionStorage.getItem("registrationChallenge")
         : null;
 
     const { mutate: getSubscription } = useMutationHook(getUserSubscriptionApi, {
@@ -57,7 +61,8 @@ const Page = () => {
             });
             getSubscription(data.data.id)
             router.push(getAuthReturnPath());
-            localStorage.removeItem("tempMail");
+            sessionStorage.removeItem("registrationChallenge");
+            sessionStorage.removeItem("registrationOtpTiming");
         },
         onError: (err: ApiError) => {
             toast.error(err?.response?.data?.message || "Error verifying OTP");
@@ -70,8 +75,11 @@ const Page = () => {
     } = useMutationHook(resendOtpApi, {
         onSuccess: (data) => {
             toast.success(data.message || "OTP resent successfully");
-            setTimeLeft(60);
-            setIsResendDisabled(true);
+            setOtp("");
+            sessionStorage.setItem("registrationOtpTiming", JSON.stringify(data.data));
+            setExpiresAt(data.data.otpExpiresAt);
+            setResendAt(data.data.resendAt);
+            setNow(Date.now());
         },
         onError: (err: ApiError) => {
             toast.error(err?.response?.data?.message || "Error resending OTP");
@@ -80,21 +88,25 @@ const Page = () => {
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!email) {
+        if (!challengeId) {
             return
         }
-        verifyOtp({ email, otp })
+        if (Date.now() >= expiresAt) {
+            toast.error("OTP expired. Request a new code.");
+            return;
+        }
+        verifyOtp({ challengeId, otp })
     };
 
     const handleResendOtp = () => {
-        if (!email) {
+        if (!challengeId || Date.now() < resendAt || resendLoading) {
             return;
         }
-        resendOtp({ email });
+        resendOtp({ challengeId });
     };
 
     useEffect(() => {
-        if (!email) {
+        if (!challengeId) {
             setIsRedirecting(true);
             router.push("/register");
             return;
@@ -109,24 +121,23 @@ const Page = () => {
     }, [user]);
 
     useEffect(() => {
-        if (timeLeft <= 0) {
-            setIsResendDisabled(false);
-            return;
-        }
-
-        const timer = setInterval(() => {
-            setTimeLeft((prev) => prev - 1);
-        }, 1000);
-
+        try {
+            const timing = JSON.parse(sessionStorage.getItem("registrationOtpTiming") || "null");
+            if (Number.isFinite(timing?.otpExpiresAt) && Number.isFinite(timing?.resendAt)) {
+                setExpiresAt(timing.otpExpiresAt);
+                setResendAt(timing.resendAt);
+            }
+        } catch { /* Missing timing requires a new code. */ }
+        const timer = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(timer);
-    }, [timeLeft]);
+    }, []);
 
     if (isRedirecting || verifyingOtp) {
         return (
             <div className="h-screen w-full bg-[#1f2125] flex items-center justify-center">
-                <p className="text-white text-lg">
+                <div className="text-white text-lg">
                     {verifyingOtp ? <Loading text="Verifying otp" /> : <Loading text="Redirecting..." />}
-                </p>
+                </div>
             </div>
         );
     }
@@ -160,6 +171,7 @@ const Page = () => {
                                 value={otp}
                                 onChange={setOtp}
                                 maxLength={6}
+                                disabled={isExpired || resendLoading}
                                 className="flex space-x-3"
                             >
                                 {[...Array(6)].map((_, i) => (
@@ -172,6 +184,9 @@ const Page = () => {
                             </InputOTP>
                         </div>
 
+                        <p className="text-center text-sm text-gray-600" aria-live="polite">
+                            {isExpired ? "OTP expired. Request a new code." : `OTP expires in ${Math.max(0, Math.ceil((expiresAt - now) / 1000))} seconds.`}
+                        </p>
                         <div className="text-right">
                             {isResendDisabled ? (
                                 <p className="text-sm text-gray-600 inline">
@@ -195,7 +210,7 @@ const Page = () => {
 
                         <Button
                             type="submit"
-                            disabled={verifyingOtp || otp.length < 6}
+                            disabled={verifyingOtp || resendLoading || isExpired || otp.length < 6}
                             className="w-full py-4 bg-green-500 text-white rounded-md hover:bg-green-600 transition"
                         >
                             Verify OTP

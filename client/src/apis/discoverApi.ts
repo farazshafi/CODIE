@@ -8,6 +8,14 @@ interface DiscoverQuery {
   sortBy: string;
 }
 
+export const getSnippetContributorsApi = async (snippetId: string, signal: AbortSignal) => {
+  const response = await API.get<{ data: { _id: string; name: string }[] }>(
+    `/insights/snippets/${encodeURIComponent(snippetId)}/contributors`,
+    { signal },
+  );
+  return response.data.data;
+};
+
 export const findDiscoveriesApi = async (params: DiscoverQuery) => {
   try {
     const response = await API.get("/discover", { params });

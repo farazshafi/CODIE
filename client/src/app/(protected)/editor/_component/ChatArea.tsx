@@ -5,7 +5,6 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useSocket } from '@/context/SocketContext';
 import { useUserStore } from '@/stores/userStore';
 import { useEditorStore } from '@/stores/editorStore';
-import { useMutationHook } from '@/hooks/useMutationHook';
 import { getChatMessagesApi } from '@/apis/messageApi';
 import { toast } from 'sonner';
 import AudioPlayer from 'react-h5-audio-player';
@@ -60,12 +59,6 @@ const ChatArea: React.FC<ChatProps> = ({ userRole, chatSupport, isModal = false 
 
     const timerRef = useRef<NodeJS.Timeout | null>(null);
 
-    const { mutate: getMessages } = useMutationHook(getChatMessagesApi, {
-        onSuccess(data) {
-            setMessages(data.data)
-        },
-    });
-
     // Convert Blob to Base64
     const blobToBase64 = (blob: Blob): Promise<string> =>
         new Promise((resolve, reject) => {
@@ -95,10 +88,12 @@ const ChatArea: React.FC<ChatProps> = ({ userRole, chatSupport, isModal = false 
         });
     }, [roomId, user, projectId, socket, userRole]);
 
+    const activeRef = useRef(false);
     const startRecorder = useCallback(async () => {
         try {
             isCancelledRef.current = false;
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            if (!activeRef.current) { stream.getTracks().forEach(track => track.stop()); return; }
             mediaStreamRef.current = stream;
 
             const audioCtx = new AudioContext();
@@ -115,7 +110,7 @@ const ChatArea: React.FC<ChatProps> = ({ userRole, chatSupport, isModal = false 
             recorder.ondataavailable = (e) => e.data.size > 0 && chunks.push(e.data);
             recorder.onstop = () => {
                 if (!isCancelledRef.current) {
-                    sendVoiceMessage(new Blob(chunks, { type: "audio/webm" }));
+                    void sendVoiceMessage(new Blob(chunks, { type: recorder.mimeType || "audio/webm" })).catch(() => toast.error("Could not send recording"));
                 }
                 stream.getTracks().forEach((t) => t.stop());
                 audioCtx.close();
@@ -133,6 +128,7 @@ const ChatArea: React.FC<ChatProps> = ({ userRole, chatSupport, isModal = false 
             setRecordingTime(0);
             timerRef.current = setInterval(() => setRecordingTime((t) => t + 1), 1000);
         } catch {
+            mediaStreamRef.current?.getTracks().forEach(track => track.stop());
             toast.error("Failed to access microphone");
         }
     }, [sendVoiceMessage]);
@@ -189,21 +185,43 @@ const ChatArea: React.FC<ChatProps> = ({ userRole, chatSupport, isModal = false 
     }, []);
 
     useEffect(() => {
-        if (roomId) {
-            getMessages(roomId);
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [roomId]);
+        activeRef.current = true;
+        return () => {
+            activeRef.current = false;
+            isCancelledRef.current = true;
+            const recorder = mediaRecorderRef.current;
+            if (recorder && recorder.state !== "inactive") recorder.stop();
+            mediaStreamRef.current?.getTracks().forEach(track => track.stop());
+            if (timerRef.current) clearInterval(timerRef.current);
+        };
+    }, []);
 
     useEffect(() => {
-        if (!socket || !roomId) return;
-        const handleMessage = (msg: Message) => {
-            console.log("message comes from socket")
-            setMessages((prev) => [...prev, msg])
+        setMessages([]);
+        if (!roomId) return;
+        let active = true;
+        const merge = (incoming: Message[]) => {
+            if (!active) return;
+            setMessages(previous => {
+                const byId = new Map(previous.map(message => [message._id, message]));
+                for (const message of incoming) if (message.roomId === roomId && message._id) byId.set(message._id, message);
+                return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-200);
+            });
         };
-        socket.on("recived-message", handleMessage);
+        const load = () => { void getChatMessagesApi(roomId).then(result => merge(result.data)).catch(() => {
+            if (active) toast.error("Could not load chat history");
+        }); };
+        const onMessage = (message: Message) => merge([message]);
+        const onError = (error: { message: string }) => toast.error(error.message);
+        socket?.on("recived-message", onMessage);
+        socket?.on("project:chat-error", onError);
+        socket?.on("connect", load);
+        load();
         return () => {
-            socket.off("recived-message", handleMessage);
+            active = false;
+            socket?.off("recived-message", onMessage);
+            socket?.off("project:chat-error", onError);
+            socket?.off("connect", load);
         };
     }, [socket, roomId]);
 

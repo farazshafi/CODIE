@@ -10,6 +10,6 @@ export class MessageRepository extends BaseRepository<IMessage> implements IMess
     }
 
     async getMessagesByRoomId(roomId: string): Promise<IMessage[]> {
-        return await this.model.find({ roomId }).sort({ createdAt: 1 }).lean();
+        return await this.model.find({ roomId }).sort({ createdAt: -1, _id: -1 }).limit(200).lean().then(messages => messages.reverse());
     }
 }

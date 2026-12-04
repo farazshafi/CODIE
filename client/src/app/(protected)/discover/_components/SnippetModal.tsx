@@ -1,5 +1,6 @@
 "use client";
 import React, { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { IDiscover } from '@/app/(protected)/discover/page';
 import { Check, Copy, SquareTerminal, UsersRound } from 'lucide-react';
@@ -10,12 +11,10 @@ import { toast } from 'sonner';
 import { useMutationHook } from '@/hooks/useMutationHook';
 import { getUserSubscriptionApi } from '@/apis/userSubscriptionApi';
 import { useUserStore } from '@/stores/userStore';
-import { explainCodeApi } from '@/apis/discoverApi';
+import { explainCodeApi, getSnippetContributorsApi } from '@/apis/discoverApi';
 import ReactMarkdown from "react-markdown"
 import CommentSection from './CommentSection';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { getContributersApi } from '@/apis/roomApi';
-import { useEditorStore } from '@/stores/editorStore';
 import Link from 'next/link';
 
 interface SnippetModalProps {
@@ -34,23 +33,24 @@ interface ApiError extends Error {
 }
 
 
-type contributorType = {
-    _id: string,
-    user: { _id: string, name: string },
-    role: string,
-}
-
-
 const SnippetModal: React.FC<SnippetModalProps> = ({ open, onClose, project, owner }) => {
     const [isCopied, setIsCopied] = useState(false);
     const [isAiExplanationOn, setIsAiExplanationOn] = useState(false);
     const [aiExplanation, setAiExplanation] = useState<string | null>(null);
     const [isCodeVisible, setIsCodeVisible] = useState(true);
-    const [contributors, setContributors] = useState<contributorType[]>([])
-
-
     const user = useUserStore((state) => state.user);
-    const projectId = useEditorStore((state) => state.projectId)
+    const snippetId = project?._id ?? '';
+    const {
+        data: contributors,
+        isPending: loadingContributors,
+        isError: contributorsError,
+        refetch: retryContributors,
+    } = useQuery({
+        queryKey: ['snippet-contributors', snippetId],
+        queryFn: ({ signal }) => getSnippetContributorsApi(snippetId, signal),
+        enabled: open && !!snippetId,
+        retry: false,
+    });
 
     const { mutate: getSubscription } = useMutationHook(getUserSubscriptionApi, {
         onSuccess(data) {
@@ -68,24 +68,12 @@ const SnippetModal: React.FC<SnippetModalProps> = ({ open, onClose, project, own
         },
     });
 
-    const { mutate: getContributers, isLoading: loadingContributers } = useMutationHook(getContributersApi, {
-        onSuccess(data) {
-            setContributors(data.data)
-        }
-    });
-
-    const filteredContributors = contributors.filter((contributor) => contributor.role !== "owner");
-
     useEffect(() => {
-        const targetProjectId = project?.projectId?._id || projectId;
-        if (targetProjectId) {
-            if (user?.id) {
-                getSubscription(user.id);
-            }
-            getContributers(targetProjectId);
+        if (open && snippetId && user?.id) {
+            getSubscription(user.id);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [user?.id, project?.projectId?._id, projectId]);
+    }, [open, snippetId, user?.id]);
 
     useEffect(() => {
         if (!isAiExplanationOn) {
@@ -169,7 +157,7 @@ const SnippetModal: React.FC<SnippetModalProps> = ({ open, onClose, project, own
                     </div>
 
                     {/* Right Sidebar */}
-                    <div className="flex flex-col gap-y-4 w-full md:w-[30%] bg-gray-100 rounded-lg p-4 overflow-auto border border-gray-200 shrink-0 md:shrink">
+                    <div className="flex max-h-[45%] flex-col gap-y-4 w-full md:max-h-none md:w-[30%] bg-gray-100 rounded-lg p-4 overflow-auto border border-gray-200 shrink-0 md:shrink">
                         <div>
 
                             {/* Contributors */}
@@ -177,28 +165,38 @@ const SnippetModal: React.FC<SnippetModalProps> = ({ open, onClose, project, own
                                 <div className="flex gap-x-2 items-center">
                                     <UsersRound />
                                     <p className="font-medium">Contributors</p>
-                                    <div className="flex items-center justify-center p-1 w-[30px] h-[30px] rounded-full bg-green-600 text-white text-sm">
-                                        {filteredContributors.length}
-                                    </div>
+                                    {contributors && !contributorsError && (
+                                        <div className="flex items-center justify-center p-1 min-w-[30px] h-[30px] rounded-full bg-green-600 text-white text-sm">
+                                            {contributors.length}
+                                        </div>
+                                    )}
                                 </div>
 
                                 {/* Contributors Grid */}
-                                <div className="grid grid-cols-2 gap-4 mt-4">
-                                    {loadingContributers ? <p>Loading...</p> : filteredContributors
-                                        .map((contributor) => (
-                                            <Link href={`/contributor/${contributor.user._id}`} key={contributor._id}>
-                                                <div className="flex items-center gap-x-2 bg-gray-600 p-2 rounded-lg text-white cursor-pointer">
-                                                    <Avatar>
-                                                        <AvatarImage src="https://github.com/shadcn.png" />
-                                                        <AvatarFallback>{contributor.user.name}</AvatarFallback>
-                                                    </Avatar>
-                                                    <div className="flex flex-col">
-                                                        <p className="text-sm font-medium">{contributor.user.name}</p>
-                                                        <p className="text-green-600 text-xs">{contributor.role}</p>
-                                                    </div>
-                                                </div>
-                                            </Link>
-                                        ))}
+                                <div className="mt-4">
+                                    {loadingContributors ? <p role="status">Loading contributors…</p>
+                                        : contributorsError ? (
+                                            <div role="alert" className="text-sm">
+                                                <p>Couldn&apos;t load contributors.</p>
+                                                <button type="button" className="underline" onClick={() => retryContributors()}>Try again</button>
+                                            </div>
+                                        ) : contributors?.length ? (
+                                            <ul className="grid gap-2 sm:grid-cols-2 md:grid-cols-1">
+                                                {contributors.map(({ _id, name }) => (
+                                                    <li key={_id}>
+                                                        <Link
+                                                            href={{ pathname: `/contributor/${_id}`, query: { snippet: snippetId } }}
+                                                            className="flex items-center gap-x-2 rounded-lg bg-gray-700 p-2 text-white hover:bg-gray-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-700"
+                                                        >
+                                                            <Avatar aria-hidden="true">
+                                                                <AvatarFallback className="bg-gray-200 text-gray-900">{name.trim().slice(0, 1).toUpperCase()}</AvatarFallback>
+                                                            </Avatar>
+                                                            <span className="break-words min-w-0 text-sm font-medium">{name}</span>
+                                                        </Link>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        ) : <p className="text-sm text-gray-600">No contributors yet.</p>}
                                 </div>
                             </div>
                         </div>

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { refreshAuthentication } from "@/lib/axiosInstance";
 import { io, Socket } from "socket.io-client";
 
 const rawSocketUrl =
@@ -43,6 +44,11 @@ export function SocketProvider({ userId, token, children }: { userId?: string; t
             setIsConnected(true);
         });
 
+        const refresh = () => { void refreshAuthentication(token).catch(() => undefined); };
+        socket.on("auth:expired", refresh);
+        socket.on("connect_error", (error) => {
+            if (error.message === "Invalid or expired access token") refresh();
+        });
         socket.on("disconnect", () => {
             setIsConnected(false);
         });

@@ -1,4 +1,3 @@
-
 import jwt from "jsonwebtoken"
 import { ENV } from "../config/env"
 
@@ -14,9 +13,9 @@ export const generateRefreshToken = (payload: object) => {
 }
 
 export const verifyAccessToken = (token: string) => {
-    return jwt.verify(token, ACCESS_TOKEN_SECRET)
+    return jwt.verify(token, ACCESS_TOKEN_SECRET, { algorithms: ["HS256"] })
 }
 
 export const verifyRefreshToken = (token: string) => {
-    return jwt.verify(token, REFRESH_TOKEN_SECRET)
+    return jwt.verify(token, REFRESH_TOKEN_SECRET, { algorithms: ["HS256"] })
 }

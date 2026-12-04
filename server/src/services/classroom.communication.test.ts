@@ -1,3 +1,5 @@
+import { ClassroomEvents } from "../sockets/events/ClassroomEvents";
+import { CollaborationUpdateModel } from "../models/CollaborationUpdateModel";
 import { ExamWorkspaceService, examGrants } from "./ExamWorkspaceService";
 import { ExamAttempt } from "../models/ExamAttempt";
 import assert from "node:assert/strict";
@@ -216,25 +218,32 @@ test("classroom workspace socket rejects viewer updates and restores the documen
   const doc = new Y.Doc();
   doc.getText("code").insert(0, "persisted classroom code");
   let acceptedUpdates = 0;
+  let editable = false;
+  let downgradeOnLock = false;
   const workspace = {
     canAccess: async () => true,
-    canEdit: async () => false,
+    canEdit: async () => editable,
     get: async () => ({ workspace: { language: "JavaScript", latestExecution: null }, permission: "viewer", classroomStatus: "active", allowStudentMessages: true }),
     getDocument: async () => ({ doc }),
   };
   const documents = {
     getAwarenessState: async () => new Uint8Array(),
+    syncClassroomDocument: async () => ({ doc }),
     acceptClassroomUpdate: async () => { acceptedUpdates++; },
   };
   const listeners = new Map<string, (...args: any[]) => void>();
   const emitted: Array<{ event: string; payload: { state?: string } }> = [];
   const fakeSocket = {
-    id: "socket-viewer", data: { userId: studentId, classroomWorkspaceId: classId },
+    id: "socket-viewer", connected: true, rooms: new Set([`classroom:workspace:${classId}`]), data: { userId: studentId, classroomWorkspaceId: classId },
     on: (event: string, handler: (...args: never[]) => void) => listeners.set(event, handler),
     emit: (event: string, payload: { state?: string }) => emitted.push({ event, payload }),
     join: async () => undefined, leave: async () => undefined,
   };
-  const handler = new ClassroomWorkspaceEvents(workspace as never, documents as never);
+  const lock = async <T>(_id: string, operation: () => Promise<T>) => {
+    if (downgradeOnLock) editable = false;
+    return operation();
+  };
+  const handler = new ClassroomWorkspaceEvents(workspace as never, documents as never, lock);
   handler.register(fakeSocket as never);
   let ack: { ok?: boolean; error?: string } | undefined;
   listeners.get("classroom:yjs:update")!({ classroomId: classId, update: "AQ==" }, ((result: { ok?: boolean; error?: string }) => { ack = result; }) as never);
@@ -252,7 +261,17 @@ test("classroom workspace socket rejects viewer updates and restores the documen
   const restored = new Y.Doc();
   Y.applyUpdate(restored, Uint8Array.from(Buffer.from(sync!.state!, "base64")));
   assert.equal(restored.getText("code").toString(), "persisted classroom code");
-  restored.destroy(); doc.destroy();
+  restored.destroy();
+
+  editable = true;
+  downgradeOnLock = true;
+  const result = await new Promise<{ ok: boolean; error?: string }>(resolve => {
+    listeners.get("classroom:yjs:update")!({ classroomId: classId, update: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64") }, resolve);
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error || "", /editing permission/);
+  assert.equal(acceptedUpdates, 0);
+  doc.destroy();
 });
 
 test("shared execution refuses non-teachers before contacting Piston", async () => {
@@ -735,4 +754,66 @@ test("teacher moderation persists and broadcasts only the selected control, and 
   phase='started';
   await assert.rejects(()=>service.setMediaPermission(classId,teacherId,studentId,'screenShare',false),/locked for the exam/);
   assert.equal(updates.length,3);
+});
+
+test("classroom update waits for storage and retries without duplicating the durable batch", async context => {
+  const doc = new Y.Doc();
+  const draft = new Y.Doc();
+  draft.getText("code").insert(0, "saved once");
+  const update = Y.encodeStateAsUpdate(draft);
+  const manager = new CollaborationDocumentManager({} as never);
+  context.mock.method(manager, "getClassroomTeachingDocument", async () => ({ doc }));
+  let fail = true;
+  const stored = new Set<string>();
+  context.mock.method(CollaborationUpdateModel, "updateOne", async (filter: { updateId: string }) => {
+    if (fail) throw new Error("Storage unavailable");
+    assert.equal(doc.getText("code").toString(), stored.size ? "saved once" : "");
+    stored.add(filter.updateId);
+  });
+  const publish = context.mock.method(redis, "publish", async () => 1);
+  try {
+    await assert.rejects(manager.acceptClassroomUpdate(classId, update), /Storage unavailable/);
+    assert.equal(doc.getText("code").toString(), "");
+    assert.equal(publish.mock.callCount(), 0);
+    fail = false;
+    await manager.acceptClassroomUpdate(classId, update);
+    await manager.acceptClassroomUpdate(classId, update);
+    assert.equal(doc.getText("code").toString(), "saved once");
+    assert.equal(stored.size, 1);
+  } finally { draft.destroy(); doc.destroy(); }
+});
+
+test("classroom subscription checks membership inside the lifecycle lock and cleans up failed joins", async () => {
+  const handlers = new Map<string, (...args: any[]) => void>();
+  const rooms = new Set<string>();
+  const presence = new Set<string>();
+  let removed = true;
+  let insideLock = false;
+  const lock = async <T>(_id: string, operation: () => Promise<T>) => {
+    insideLock = true;
+    try { return await operation(); } finally { insideLock = false; }
+  };
+  const socket = {
+    connected: true, id: "student-socket", data: { userId: studentId },
+    on: (name: string, handler: (...args: any[]) => void) => handlers.set(name, handler),
+    join: (room: string) => rooms.add(room), leave: (room: string) => rooms.delete(room),
+  };
+  new ClassroomEvents({
+    canAccess: async () => { assert.ok(insideLock); return !removed; },
+    get: async () => { throw new Error("State read failed after join"); },
+  } as never, {} as never, {} as never, {
+    isOnline: async () => false,
+    add: async (_id: string, socketId: string) => presence.add(socketId),
+    remove: async (_id: string, socketId: string) => Number(presence.delete(socketId)),
+  } as never, lock).register(socket as never);
+
+  const subscribe = () => new Promise<{ ok: boolean }>(resolve =>
+    handlers.get("classroom:subscribe")!({ classroomId: classId }, resolve));
+  assert.equal((await subscribe()).ok, false);
+  assert.equal(rooms.size, 0);
+  assert.equal(presence.size, 0);
+  removed = false;
+  assert.equal((await subscribe()).ok, false);
+  assert.equal(rooms.size, 0);
+  assert.equal(presence.size, 0);
 });

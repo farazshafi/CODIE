@@ -11,6 +11,7 @@ import { setNewPasswordApi } from "@/apis/userApi";
 import { toast } from "sonner";
 import { setNewPasswordSchema } from "@/lib/validations/userSchema";
 import { EyeIcon, EyeOff } from "lucide-react";
+import { useUserStore } from "@/stores/userStore";
 import Loading from "@/components/Loading";
 
 interface ApiError extends Error {
@@ -35,10 +36,10 @@ const ResetPasswordForm = () => {
   const { mutate: setNewPassword } = useMutationHook(setNewPasswordApi, {
     onSuccess(data) {
       toast.success(data.message || "Password reset successfully!");
-      router.push("/login");
+      useUserStore.getState().logout();
+      router.replace("/login");
     },
     onError(error: ApiError) {
-      console.log(error);
       toast.error(
         error?.response?.data?.message || "Error while updating Password! try again"
       );

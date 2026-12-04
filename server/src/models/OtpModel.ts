@@ -1,23 +1,16 @@
-import mongoose, { Document, Schema } from "mongoose";
+import mongoose, { Schema } from "mongoose";
 
-
-export interface IOtpBase {
-    email: string;
-    otpHash: string;
-    expiresAt: Date;
-    verified: boolean;
-}
-export interface IOtp extends IOtpBase, Document { }
-
-
-const otpSchema: Schema = new mongoose.Schema({
+const schema = new Schema({
+    challengeId: { type: String, required: true, unique: true },
     email: { type: String, required: true },
+    name: { type: String, required: true },
+    passwordHash: { type: String, required: true },
     otpHash: { type: String, required: true },
-    expiresAt: { type: Date, required: true },
-    verified: { type: Boolean, default: false },
-    createdAt: { type: Date, default: Date.now, expires: 60 }
+    attempts: { type: Number, default: 0 },
+    sends: { type: Number, default: 1 },
+    otpExpiresAt: { type: Date, required: true },
+    resendAt: { type: Date, required: true },
+    expiresAt: { type: Date, required: true, expires: 0 },
 });
 
-
-export const OtpModel = mongoose.models.Otp || mongoose.model<IOtp>("Otp", otpSchema);
-export default OtpModel
+export default mongoose.model("RegistrationChallenge", schema);

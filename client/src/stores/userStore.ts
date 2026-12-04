@@ -48,7 +48,7 @@ export const useUserStore = create<userState>()(
                 set({ subscription })
             },
             logout: () => {
-                set({ user: null })
+                set({ user: null, subscription: null })
                 localStorage.removeItem("user-storage");
             }
         }),

@@ -20,6 +20,9 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => ({
     reset: () => set({ editor: null, language: "javascript", theme: "vs-dark", fontSize: 14 }),
 
 
+    clearEditor: (editor) => {
+        if (get().editor === editor) set({ editor: null, output: "", error: null, executionResult: null });
+    },
     getCode: () => get().editor?.getValue() || "",
 
     setEditor: (editor: monaco.editor.IStandaloneCodeEditor) => {
@@ -43,7 +46,9 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => ({
     },
 
     runCode: async () => {
-        const { language, getCode } = get();
+        if (get().isRunning) return;
+        const { language, getCode, editor } = get();
+        const publish: typeof set = (result) => { if (get().editor === editor) set(result); };
         const code = getCode();
 
         if (!code) {
@@ -66,14 +71,14 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => ({
 
             // handle API-level erros
             if (data.message) {
-                set({ error: data.message, executionResult: { code, output: "", error: data.message } });
+                publish({ error: data.message, executionResult: { code, output: "", error: data.message } });
                 return;
             }
 
             // handle compilation errors
             if (data.compile && data.compile.code !== 0) {
                 const error = data.compile.stderr || data.compile.output;
-                set({
+                publish({
                     error,
                     executionResult: {
                         code,
@@ -86,7 +91,7 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => ({
 
             if (data.run && data.run.code !== 0) {
                 const error = data.run.stderr || data.run.output;
-                set({
+                publish({
                     error,
                     executionResult: {
                         code,
@@ -100,7 +105,7 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => ({
             // if we get here, execution was successful
             const output = data.run.output;
 
-            set({
+            publish({
                 output: output.trim(),
                 error: null,
                 executionResult: {
@@ -112,7 +117,7 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => ({
         } catch (error) {
             console.log("Error running code:", error);
             const message=axios.isAxiosError(error)?error.response?.data?.message || "Error running code":"Error running code";
-            set({error:message,executionResult:{code,output:"",error:message}});
+            publish({error:message,executionResult:{code,output:"",error:message}});
         } finally {
             set({ isRunning: false });
         }

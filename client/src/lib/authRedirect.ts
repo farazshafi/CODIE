@@ -1,4 +1,4 @@
-const isSafeInternalPath = (value: string | null): value is string => Boolean(value && value.startsWith("/") && !value.startsWith("//") && !["/login", "/register", "/otp"].some((path) => value === path || value.startsWith(`${path}?`)));
+const isSafeInternalPath = (value: string | null): value is string => Boolean(value && value.startsWith("/") && !value.startsWith("//") && !/[\\\u0000-\u0020\u007f]/.test(value) && !["/login", "/register", "/otp", "/reset-password"].some((path) => value === path || value.startsWith(`${path}?`)));
 
 export const saveAuthReturnPath = (value: string) => {
   if (typeof window === "undefined" || !isSafeInternalPath(value)) return;

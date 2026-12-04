@@ -1,47 +1,49 @@
-
-import { Server, Socket } from 'socket.io';
-import { IEventHandler } from './EventHandler';
-import { IMessageService } from '../../services/interface/IMessageService';
-import { ISentMessage, ISentVoiceMessage } from '../../types/socketType';
-import cloudinary from '../../config/cloudinary';
+import { Server, Socket } from "socket.io";
+import { IEventHandler } from "./EventHandler";
+import { IMessageService } from "../../services/interface/IMessageService";
+import { requireRoomAccess } from "../../services/projectAccess";
+import { projectText, projectVoice } from "../../services/projectChatInput";
+import { HttpError } from "../../utils/HttpError";
+import cloudinary from "../../config/cloudinary";
 
 export class MessageEvents implements IEventHandler {
-    private io: Server;
-    private _messageService: IMessageService;
+    constructor(private readonly io: Server, private readonly messages: IMessageService) {}
 
-    constructor(io: Server, messageService: IMessageService) {
-        this.io = io;
-        this._messageService = messageService;
+    register(socket: Socket): void {
+        for (const [event, kind] of [["send-message", "text"], ["send-voice-message", "audio"]] as const) {
+            socket.on(event, (data: { roomId?: unknown; content?: unknown; base64?: unknown }) => {
+                void this.save(socket, data, kind).catch(error => socket.emit("project:chat-error", {
+                    message: error instanceof HttpError ? error.message : "Could not send message",
+                }));
+            });
+        }
     }
 
-    public register(socket: Socket): void {
-        socket.on("send-message", (data: ISentMessage) => this._saveMessage(data));
-        socket.on("send-voice-message", (data: ISentVoiceMessage) => this._saveVoiceMessage(data));
-    }
-
-    private async _saveMessage(data: ISentMessage): Promise<void> {
-        const savedMessages = await this._messageService.createMessage(data);
-        this.io.to(data.projectId).emit("recived-message", { ...savedMessages.toObject() });
-    }
-
-    private async _saveVoiceMessage(data: ISentVoiceMessage): Promise<void> {
-        const { base64, ...msgData } = data
-
-        const uploadResponse = await cloudinary.uploader.upload(base64, {
-            folder: "voice-messages",
-            resource_type: "video",
-            format: "webm",
-            public_id: `voice_${Date.now()}`
-        })
-
-        const voiceUrl = uploadResponse.secure_url
-
-        const saveMessage = await this._messageService.createMessage({
-            ...msgData,
-            content: voiceUrl,
-            contentType: "audio"
-        })
-
-        this.io.to(msgData.projectId).emit("recived-message", saveMessage)
+    private async save(socket: Socket, data: { roomId?: unknown; content?: unknown; base64?: unknown }, kind: "text" | "audio") {
+        const senderId = socket.data.userId as string;
+        const { projectId, roomId, role } = await requireRoomAccess(data?.roomId, senderId);
+        if (!socket.rooms.has(projectId)) throw new HttpError(403, "Join the project before sending messages");
+        if (kind === "audio" && socket.data.uploadingProjectVoice) throw new HttpError(429, "A recording is already uploading");
+        let uploadId: string | undefined;
+        if (kind === "audio") socket.data.uploadingProjectVoice = true;
+        try {
+            let content: string;
+            if (kind === "audio") {
+                const upload = await cloudinary.uploader.upload(projectVoice(data.base64), { folder: "voice-messages", resource_type: "video", format: "webm" });
+                uploadId = upload.public_id;
+                content = upload.secure_url;
+                if (!socket.rooms.has(projectId)) throw new HttpError(403, "Project access changed");
+                await requireRoomAccess(roomId, senderId);
+            } else {
+                content = projectText(data.content);
+            }
+            const message = await this.messages.createMessage({ roomId, senderId, senderName: socket.data.userName, senderRole: role, content, contentType: kind });
+            this.io.to(projectId).emit("recived-message", message.toObject());
+        } catch (error) {
+            if (uploadId) await cloudinary.uploader.destroy(uploadId, { resource_type: "video" }).catch(() => undefined);
+            throw error;
+        } finally {
+            if (kind === "audio") delete socket.data.uploadingProjectVoice;
+        }
     }
 }
