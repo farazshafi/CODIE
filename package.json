@@ -8,7 +8,7 @@
         "dev:client": "npm run dev --prefix client",
         "dev:server": "npm run dev --prefix server",
         "dev:piston": "npm run dev --prefix piston",
-        "build": "npm ci --prefix server && npm run build --prefix server && npm run build --prefix client",
+        "build": "npm ci --include=dev --prefix server && npm run build --prefix server && npm run build --prefix client",
         "prod": "cross-env PISTON_URL=https://piston-4hy6.onrender.com concurrently -n client,server -c cyan,magenta \"npm run start --prefix client\" \"npm run start --prefix server\"",
         "prod:build": "npm run build && npm run prod",
         "start": "npm run prod",
