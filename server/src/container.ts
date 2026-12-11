@@ -35,7 +35,6 @@ import { RoomRepositories } from './repositories/RoomRepositories';
 import { SubscriptionRepository } from './repositories/SubscriptionRepository';
 import { UserRepository } from './repositories/UserRepositories';
 import { OnlineUserRepository } from './sockets/repositories/OnlineUserRepository';
-import { UserSocketRepository } from './sockets/repositories/UserSocketRepository';
 import { UserSubscriptionRepository } from './repositories/UserSubscriptionRepository';
 import { StarredRepository } from './repositories/StarredRepository';
 import { PaymentRepository } from './repositories/PaymentRepository';
@@ -52,7 +51,6 @@ import { SubscriptionService } from './services/SubscriptionService';
 import { UserService } from './services/UserServices';
 import { EditorService } from './sockets/services/EditorService';
 import { RoomSocketService } from './sockets/services/RoomSocketService';
-import { UserSocketService } from './sockets/services/UserSocketService';
 import { UserSubscriptionService } from './services/UserSubscriptionService';
 import { StarredService } from './services/StarredService';
 import { PaymentService } from './services/PaymentService';
@@ -94,7 +92,6 @@ export const messageRepository = new MessageRepository(MessageModel)
 export const discoverRepository = new DiscoverRepository(DiscoverModel)
 export const onlineUserRepository = new OnlineUserRepository()
 export const socketEventPublisher = new SocketEventPublisher()
-export const userSocketRepository = new UserSocketRepository()
 export const userSubscriptionRepository = new UserSubscriptionRepository(UserSubscriptionModel)
 export const starredRepository = new StarredRepository(StarredModel)
 export const paymentRepository = new PaymentRepository(PaymentModel)
@@ -118,8 +115,7 @@ export const subscriptionService = new SubscriptionService(subscriptionRepositor
 export const messageService = new MessageService(messageRepository)
 export const discoverService = new DiscoverService(discoverRepository, projectRepository, userSubscriptionRepository)
 export const editorService = new EditorService(onlineUserRepository, roomRepository, projectRepository)
-export const roomSocketService = new RoomSocketService(roomRepository, requestService, requestRepository, userSocketRepository, userRepository, mailService, projectRepository, invitationRepository, userSubscriptionRepository, subscriptionRepository)
-export const userSocketService = new UserSocketService(userSocketRepository)
+export const roomSocketService = new RoomSocketService(roomRepository, requestService, requestRepository, userRepository, mailService, projectRepository, invitationRepository, userSubscriptionRepository, subscriptionRepository)
 export const paymentService = new PaymentService(paymentRepository)
 export const userSubscriptionService = new UserSubscriptionService(userSubscriptionRepository, subscriptionRepository, mailService, userRepository, paymentService)
 export const commentService = new CommentService(commentRepository)

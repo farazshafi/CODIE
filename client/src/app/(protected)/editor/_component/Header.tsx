@@ -124,74 +124,7 @@ const Header = ({
                     </Link>
                 </div>
             </div>
-
-            {/* Mobile Menu Button */}
-            {/* <div className="flex items-center gap-2 md:hidden">
-                <Link href="/dashboard">
-                    <Button size="icon" variant="ghost" className="bg-tertiary/50">
-                        <LogOut className="w-5 h-5 text-red-400" />
-                    </Button>
-                </Link>
-                <button
-                    className="cursor-pointer text-white p-2 hover:bg-white/10 rounded-md transition-colors"
-                    onClick={() => setIsOpen(!isOpen)}
-                >
-                    {isOpen ? <X size={24} /> : <Menu size={24} />}
-                </button>
-            </div> */}
-
-            {/* Mobile Dropdown */}
-            {/* {isOpen && (
-                <div className="absolute top-[65px] left-0 w-full bg-[#0a0a0c] border-b border-white/10 flex flex-col p-4 z-50 md:hidden space-y-2 shadow-2xl animate-in slide-in-from-top duration-200">
-                    <MobileMenuItem
-                        icon={
-                            <div className="relative">
-                                <MessageSquare />
-                                {hasUnreadChat && (
-                                    <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-                                    </span>
-                                )}
-                            </div>
-                        }
-                        label="Chat"
-                        onClick={() => {
-                            if (chatSupport.text) {
-                                setIsChatModalOpen(true);
-                                setIsOpen(false);
-                            } else {
-                                handleSubscription();
-                            }
-                        }}
-                    />
-                    <MobileMenuItem
-                        icon={<Users />}
-                        label="Collaborators"
-                        onClick={() => {
-                            setIsCollaboratorsModalOpen(true);
-                            setIsOpen(false);
-                        }}
-                    />
-                    <MobileMenuItem
-                        icon={<Palette />}
-                        label="Theme"
-                        onClick={() => {
-                            setIsThemeModalOpen(true);
-                            setIsOpen(false);
-                        }}
-                    />
-                    <MobileMenuItem
-                        icon={<TypeOutline />}
-                        label="Text Size"
-                        onClick={() => {
-                            setIsTextSizeModalOpen(true);
-                            setIsOpen(false);
-                        }}
-                    />
-                </div>
-            )} */}
-
+            
             {/* Desktop Tools */}
             <div className="hidden md:flex flex-row items-center gap-x-4">
 

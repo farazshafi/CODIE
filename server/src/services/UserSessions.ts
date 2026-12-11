@@ -4,7 +4,7 @@ import UserModel, { IUser } from "../models/UserModel";
 import { HttpError } from "../utils/HttpError";
 import { generateAccessToken, generateRefreshToken, verifyAccessToken, verifyRefreshToken } from "../utils/jwtTokenUtil";
 
-const lifetime = 7 * 24 * 60 * 60;
+const lifetime = 7 * 24 * 60 * 60; // 7 Days
 export const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const key = (sid: string) => "auth:session:" + sid;
 const invalid = () => new HttpError(401, "Session expired. Please sign in again.");

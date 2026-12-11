@@ -2,23 +2,19 @@
 import { Server, Socket } from 'socket.io';
 import { IEventHandler } from './EventHandler';
 import { IRoomSocketService } from '../services/interface/IRoomSocketService';
-import { IUserSocketRepository } from '../repositories/interface/IUserSocketRepository';
 import { RequestData } from '../../types/roomTypes';
 import { ApproveRequestData } from '../../types/socketType';
 
 export class RequestEvents implements IEventHandler {
     private io: Server;
     private _roomSocketService: IRoomSocketService;
-    private _userSocketRepository: IUserSocketRepository;
 
     constructor(
         io: Server,
-        roomSocketService: IRoomSocketService,
-        userSocketRepository: IUserSocketRepository
+        roomSocketService: IRoomSocketService
     ) {
         this.io = io;
         this._roomSocketService = roomSocketService;
-        this._userSocketRepository = userSocketRepository;
     }
 
     public register(socket: Socket): void {

@@ -155,6 +155,8 @@ jobs:
             if [ "$BACKEND_CHANGED" = "true" ]; then
               echo "Pulling and deploying backend services..."
               sudo docker compose pull app worker scheduler
+              echo "Running pending database migrations..."
+              sudo docker compose run --rm --no-deps app node dist/migrations/run.js
               sudo docker compose up -d --no-deps app worker scheduler
             fi
 

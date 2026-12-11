@@ -142,7 +142,7 @@ export class ProjectService implements IProjectService {
         });
     }
 
-    async setCollaborationEnabled(id: string, enabled: boolean, actorId: string): Promise<IProject> {
+     async setCollaborationEnabled(id: string, enabled: boolean, actorId: string): Promise<IProject> {
         return withProjectLock(id, async () => {
             await requireProjectAccess(id, actorId, "owner");
             const project = await this.getProjectById(id);

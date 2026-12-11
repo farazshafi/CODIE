@@ -14,7 +14,7 @@ import MobileEditorBlocker from "../_component/MobileEditorBlocker"
 import VideoHuddlePanel from "../_component/VideoHuddlePanel"
 import { WebRTCProvider, useWebRTCContext } from "@/context/WebRTCContext"
 import { OnlineUsersProvider } from "@/context/OnlineUsersContext"
-import { MessageSquare, Terminal, Video } from "lucide-react"
+import { MessageSquare, Video } from "lucide-react"
 
 const EditorContent = () => {
     const [showSidebar, setShowSidebar] = useState(false)

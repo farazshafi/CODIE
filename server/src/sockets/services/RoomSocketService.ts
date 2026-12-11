@@ -3,7 +3,6 @@ import { withProjectLock } from "../../services/projectLock";
 import {entitlements} from '../../services/EntitlementService';
 import { IRoomRepository } from '../../repositories/interface/IRoomRepository';
 import { RequestData } from '../../types/roomTypes';
-import { IUserSocketRepository } from '../repositories/interface/IUserSocketRepository';
 import { IRoomSocketService } from './interface/IRoomSocketService';
 import { IRequestService } from '../../services/interface/IRequestService';
 import { IRequestRepository } from '../../repositories/interface/IRequestRepository';
@@ -20,7 +19,6 @@ export class RoomSocketService implements IRoomSocketService {
         private readonly _roomRepository: IRoomRepository,
         private readonly _requestService: IRequestService,
         private readonly _requestRepository: IRequestRepository,
-        private readonly _userSocketRepository: IUserSocketRepository,
         private readonly _userRepository: IUserRepository,
         private readonly _mailService: IMailService,
         private readonly _projectRepository: IProjectRepository,
@@ -29,7 +27,7 @@ export class RoomSocketService implements IRoomSocketService {
         private readonly _subscriptionRepository: ISubscriptionRepository,
     ) { }
 
-    async handleJoinRequest(data: RequestData): Promise<{ requestId: string, ownerSocketId: string, ownerUserId?: string } | { error: string }> {
+    async handleJoinRequest(data: RequestData): Promise<{ requestId: string, ownerUserId: string } | { error: string }> {
         const { roomId, userId } = data;
         if (typeof roomId !== "string" || !/^[a-f0-9]{8}$/i.test(roomId)) return { error: "Invalid room code" };
 
@@ -75,10 +73,8 @@ export class RoomSocketService implements IRoomSocketService {
         });
 
 
-        const ownerSocketId = await this._userSocketRepository.getSocketId(room.owner.toString());
         return {
             requestId: request._id as string,
-            ownerSocketId,
             ownerUserId: room.owner.toString()
         };
         });

@@ -1,25 +1,31 @@
 import { RequestHandler } from "express";
+import { rateLimit } from "express-rate-limit";
+import { RedisStore, type RedisReply } from "rate-limit-redis";
 import authRedis from "../config/authRedis";
 import { HttpError } from "../utils/HttpError";
-import { sha256 } from "../services/UserSessions";
 
-export function authRateLimit(route: string, ipMax: number, accountMax?: number, window = 900): RequestHandler {
-    return async (req, res, next) => {
-        try {
-            const keys = [[route + ":ip:" + (req.ip || req.socket.remoteAddress), ipMax]] as [string, number][];
-            if (accountMax && req.body?.email) keys.push([route + ":email:" + req.body.email, accountMax]);
-            for (const [key, max] of keys) {
-                const count = Number(await authRedis.eval(
-                    "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n",
-                    1, "auth:limit:" + sha256(key), window));
-                if (count > max) {
-                    res.setHeader("Retry-After", window);
-                    return next(new HttpError(429, "Too many attempts. Try again later."));
-                }
-            }
-            next();
-        } catch { next(new HttpError(503, "Authentication temporarily unavailable")); }
-    };
+// RedisStore loads its scripts as soon as the router is constructed.
+const limiterRedis = authRedis.duplicate({ enableOfflineQueue: true });
+
+export function authRateLimit(route: string, ipMax: number, window = 900): RequestHandler {
+    const limiter = rateLimit({
+        windowMs: window * 1000,
+        limit: ipMax,
+        store: new RedisStore({
+            prefix: "auth:rate-limit:" + route + ":",
+            sendCommand: (command, ...args) => {
+                const connection = command === "SCRIPT" ? limiterRedis : authRedis;
+                return connection.call(command, ...args) as Promise<RedisReply>;
+            },
+        }),
+        standardHeaders: "draft-8",
+        legacyHeaders: false,
+        message: { message: "Too many attempts. Try again later." },
+    });
+
+    return (req, res, next) => limiter(req, res, error => {
+        next(error ? new HttpError(503, "Authentication temporarily unavailable") : undefined);
+    });
 }
 
 export const requireSessionHeader: RequestHandler = (req, _res, next) => {

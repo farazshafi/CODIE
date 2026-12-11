@@ -14,6 +14,7 @@ export async function requireProjectAccess(projectId: string, userId: string, mi
     if (String(project.userId) === userId) return "owner" as const;
     if (project.collaborationPaused) throw new HttpError(403, "Project collaboration is disabled");
     if (minimum === "owner") throw new HttpError(403, "Only the project owner can do this");
+    
     const room = await RoomModel.findOne({ projectId, "collaborators.user": userId }).select("collaborators").lean();
     const role = room?.collaborators.find(member => String(member.user) === userId)?.role;
     if ((role !== "editor" && role !== "viewer") || (minimum === "editor" && role !== "editor")) {

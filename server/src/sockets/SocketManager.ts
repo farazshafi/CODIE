@@ -4,22 +4,20 @@ import { examWorkspaceService } from "../container";
 import { Server, Socket } from 'socket.io';
 import http from 'http';
 import { createAdapter } from '@socket.io/redis-adapter';
-import { UserSocketRepository } from './repositories/UserSocketRepository';
 import { OnlineUserRepository } from './repositories/OnlineUserRepository';
 import { EditorEvents } from './events/EditorEvents';
 import { YjsCollaborationEvents } from './events/YjsCollaborationEvents';
 import { YjsAwarenessEvents } from './events/YjsAwarenessEvents';
-import { CollaborationDocumentManager } from './CollaborationDocumentManager';
 import { InvitationEvents } from './events/InvitationEvents';
 import { MessageEvents } from './events/MessageEvents';
 import { RequestEvents } from './events/RequestEvents';
 import { UserEvents } from './events/UserEvents';
 import { WebRTCEvents } from './events/WebRTCEvents';
-import { editorService, roomSocketService, messageService, userSocketService, userSocketRepository, onlineUserRepository, socketEventPublisher, collaborationDocumentManager, classroomWorkspaceService, classroomMessageService } from '../container';
+import { editorService, roomSocketService, messageService, onlineUserRepository, socketEventPublisher, collaborationDocumentManager, classroomWorkspaceService, classroomMessageService } from '../container';
 import { IEventHandler } from './events/EventHandler';
 import redis from '../config/redis';
 import { logger } from '../utils/logger';
-import { getAllowedOrigins, isOriginAllowed } from '../config/origins';
+import { isOriginAllowed } from '../config/origins';
 import { authenticateSession } from '../services/UserSessions';
 import { ClassroomEvents } from './events/ClassroomEvents';
 import { classroomRepository, classroomService, classroomPresenceRepository, classroomMediaService } from '../container';
@@ -29,7 +27,6 @@ import { ClassroomMediaEvents } from './events/ClassroomMediaEvents';
 
 export class SocketManager {
     private io: Server;
-    private _userSocketRepository: UserSocketRepository;
     private _onlineUserRepository: OnlineUserRepository;
     private _eventHandlers: IEventHandler[];
 
@@ -62,7 +59,6 @@ export class SocketManager {
             logger.error({ err: err?.message || err }, "❌ Failed to attach Redis adapter to Socket.IO, using default adapter");
         }
 
-        this._userSocketRepository = userSocketRepository;
         this._onlineUserRepository = onlineUserRepository;
 
         collaborationDocumentManager.start(this.io);
@@ -70,16 +66,17 @@ export class SocketManager {
             new EditorEvents(editorService),
             new YjsCollaborationEvents(editorService, collaborationDocumentManager),
             new YjsAwarenessEvents(editorService, collaborationDocumentManager),
-            new InvitationEvents(this.io, roomSocketService, this._userSocketRepository),
+            new InvitationEvents(this.io, roomSocketService),
             new MessageEvents(this.io, messageService),
-            new RequestEvents(this.io, roomSocketService, this._userSocketRepository),
-            new UserEvents(this.io, userSocketService, this._userSocketRepository),
+            new RequestEvents(this.io, roomSocketService),
+            new UserEvents(this.io),
             new WebRTCEvents(this.io),
             new ClassroomEvents(classroomService, classroomRepository, socketEventPublisher, classroomPresenceRepository),
             new ClassroomWorkspaceEvents(classroomWorkspaceService, collaborationDocumentManager),
             new ClassroomMediaEvents(classroomMediaService, socketEventPublisher),
             new ExamMonitorEvents(examWorkspaceService),
         ];
+        // middleware
         this.io.use(async (socket, next) => {
             try {
                 const token = socket.handshake.auth?.token;
@@ -99,6 +96,7 @@ export class SocketManager {
         });
     }
 
+    // make their socket ready to receive events; when they leave, clean up.
     public initialize() {
         this.io.on('connection', async (socket: Socket) => {
             logger.info({ socketId: socket.id }, "New client connected");
@@ -110,11 +108,9 @@ export class SocketManager {
             }, Math.max(0, socket.data.expiresAt - Date.now()));
             socket.once("disconnect", () => clearTimeout(expiry));
 
-            // Clients may emit joins before asynchronous Redis registration completes.
             this._eventHandlers.forEach(handler => handler.register(socket));
-            const initialUserId = socket.data.userId;
+            const userId = socket.data.userId;
             socket.on('disconnect', async () => {
-                const userId = socket.data.userId || await this._userSocketRepository.getUserId(socket.id);
                 if (userId) {
                     // Notify other services about the disconnection
                     this._eventHandlers.forEach(handler => {
@@ -122,17 +118,10 @@ export class SocketManager {
                             void Promise.resolve(handler.onDisconnect(socket)).catch(error => logger.warn({ err: error }, "Socket cleanup failed"));
                         }
                     });
-                    await this._userSocketRepository.remove(socket.id).catch(error => logger.warn({ err: error }, "Socket registration cleanup failed"));
                     logger.info({ userId, socketId: socket.id }, "User disconnected");
                 }
             });
-            if (initialUserId) {
-                await socket.join("user:" + initialUserId);
-                try {
-                    await this._userSocketRepository.add(initialUserId, socket.id);
-                    if (!socket.connected) await this._userSocketRepository.remove(socket.id);
-                } catch (error) { logger.warn({ err: error }, "Socket registration failed"); }
-            }
+            if (userId) await socket.join("user:" + userId);
         });
     }
 }

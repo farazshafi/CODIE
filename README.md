@@ -8,7 +8,7 @@ Collaborative coding, live classrooms and monitored exams. Next.js 16/React 19 p
 | --- | --- |
 | `client/` | Next.js App Router frontend and static assets |
 | `server/src/` | Middleware, routes, controllers, services, repositories, models, sockets and jobs |
-| `server/src/services/subscriptionMigration.ts` | Non-destructive legacy subscription migration run at startup |
+| `server/src/migrations/run.ts` | Versioned database migrations run before backend deployment |
 | `server/src/seed/` | Explicit development seeds; do not run against production |
 | `server/test/` | Database, billing and cross-process exam regression tests |
 | `.codex-checks/` | Retained exam browser fixtures and regression checks |
@@ -52,6 +52,8 @@ npm run dev
 ```
 
 This starts the client on port 3000, API on 5000 and Piston-Lite on 2000. Install the required compilers/interpreters on the execution host. Piston-Lite executes host processes; production execution of untrusted code requires an appropriately isolated engine/deployment.
+
+Run `npm run migrate --prefix server` once after configuring a new local database, before using subscription features.
 
 | Root command | Action |
 | --- | --- |
@@ -97,6 +99,8 @@ Environment examples are templates. Source configuration and plan definitions ar
 
 For Vercel use `client/` as the project root. For Render build the API from `server/` with `npm ci && npm run build`, then start with `npm run start`. Set `NODE_ENV=production`, shared database/Redis connections, secrets and trusted frontend origins. Deploy frontend/backend together when changing authentication or collaboration protocols.
 
+Before starting new API, worker or scheduler instances, run `npm run migrate --prefix server` once against the target MongoDB using the new build and the same `DATABASE_URL`. The command records completed versions in `schema_migrations`; later runs execute only pending versions. Add future migrations as new entries in `server/src/migrations/run.ts` instead of editing an applied version. It exits nonzero when a migration fails or another runner holds the lock, so stop the rollout and retry after resolving the failure. A failed migration is safe to retry. The EC2 Compose workflow runs it from the pulled backend image before replacing services. For Kubernetes, run a one-off Job with the backend image and database environment, wait for success, then roll out the Deployment. For Render, use a pre-deploy command or equivalent release step.
+
 For direct API access set `NEXT_PUBLIC_API_BASE_URL=https://<api-domain>/api`, `NEXT_PUBLIC_SOCKET_URL=https://<api-domain>` and `API_BASE_URL=https://<api-domain>/api`. If third-party cookie restrictions affect refresh, prefer same-origin `/api` rewrites to the backend. Production refresh cookies use Secure and SameSite=None; development uses SameSite=Strict.
 
 Set `RUN_BACKGROUND_JOBS=true` on the API for embedded processing. Otherwise disable it there and run enabled standalone workers with `npm run worker --prefix server` and the subscription scheduler with `npm run scheduler --prefix server`. Build first. The flag also disables the standalone worker when false; queued submissions wait durably until processing is enabled. Classroom expiry cleanup operates independently of grading.
@@ -136,7 +140,7 @@ Grading is submission-driven; deadlines use delayed jobs. Leader-elected recover
 
 ### Subscriptions and billing
 
-`server/src/config/plans.ts` defines provisional plans; database/admin configuration controls current offerings. Startup migration retains legacy plan IDs and future admin edits, deactivates historical active duplicates and creates the unique active-subscription index. Stop old writers during migration. Do not change plan policies as part of deployment cleanup.
+`server/src/config/plans.ts` defines provisional plans; database/admin configuration controls current offerings. The versioned migration retains legacy plan IDs and admin edits, deactivates historical active duplicates and creates the unique active-subscription index. Stop old writers during the initial migration. Do not change plan policies as part of deployment cleanup.
 
 Quotas use atomic user/metric/period counters and UTC calendar days/months. AI question generation and personal execution consume quota before provider calls, including failures. Classroom/exam execution uses operational limits instead. Teacher plans control capacity; accepted students keep access after downgrades. Duration is captured at creation; legacy deadlines use original start times and may expire old classes on restart. A five-second cleanup loop ends expired rooms/media and reconciles exams even with grading disabled.
 

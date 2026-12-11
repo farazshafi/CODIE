@@ -4,21 +4,17 @@ import { requireRoomAccess } from "../../services/projectAccess";
 import { Server, Socket } from 'socket.io';
 import { IEventHandler } from './EventHandler';
 import { IRoomSocketService } from '../services/interface/IRoomSocketService';
-import { IUserSocketRepository } from '../repositories/interface/IUserSocketRepository';
 
 export class InvitationEvents implements IEventHandler {
     private io: Server;
     private _roomSocketService: IRoomSocketService;
-    private _userSocketRepository: IUserSocketRepository;
 
     constructor(
         io: Server,
-        _roomSocketService: IRoomSocketService,
-        _userSocketRepository: IUserSocketRepository
+        _roomSocketService: IRoomSocketService
     ) {
         this.io = io;
         this._roomSocketService = _roomSocketService;
-        this._userSocketRepository = _userSocketRepository;
     }
 
     public register(socket: Socket): void {

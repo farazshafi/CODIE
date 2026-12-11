@@ -1,5 +1,4 @@
 import {startClassroomExpiry} from './services/classroomExpiry';
-import { migrateSubscriptions } from './services/subscriptionMigration';
 import { examWorkspaceService } from "./container";
 import http from 'http';
 import app from './app';
@@ -17,7 +16,6 @@ const startServer = async () => {
         if(process.env.NODE_ENV==='production'&&!process.env.PISTON_API_KEY)throw new Error('Set PISTON_API_KEY on the backend and execution engine');
         validateAuthEnvironment();
         await connectDB();
-        await migrateSubscriptions();
 
 
         if (shouldRunBackgroundJobs) {

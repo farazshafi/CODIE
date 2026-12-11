@@ -7,14 +7,14 @@ import { generateOtp } from "../utils/generateOtp";
 import { HttpError } from "../utils/HttpError";
 
 const otpFields = (id: string, otp: string, now: number) => ({
-    otpHash: createHmac("sha256", process.env.REFRESH_TOKEN_SECRET).update(id + ":" + otp).digest("hex"),
+    otpHash: createHmac("sha256", String(process.env.REFRESH_TOKEN_SECRET)).update(id + ":" + otp).digest("hex"),
     otpExpiresAt: new Date(now + 120_000),
     resendAt: new Date(now + 60_000),
 });
 const invalid = () => new HttpError(400, "Invalid or expired code. Resend it or restart registration.");
 
 export class OtpService {
-    constructor(private readonly mail: IMailService) {}
+    constructor(private readonly mail: IMailService) { }
 
     async start({ name, email, password }: UserInput) {
         const challengeId = randomUUID();
