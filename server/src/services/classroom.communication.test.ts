@@ -534,7 +534,8 @@ test("personal huddle communication stays registered alongside classroom SFU adm
   });
   const socket = {
     id: "personal-project-socket",
-    data: { userId: teacherId },
+    data: { userId: teacherId, huddleProjectId: id },
+    rooms: new Set([id]),
     on: (event: string, handler: (data: any) => void) => listeners.set(event, handler),
     join: () => undefined,
     to,
@@ -543,7 +544,7 @@ test("personal huddle communication stays registered alongside classroom SFU adm
   new ClassroomMediaEvents(mediaFixture().media, {} as never).register(socket as never);
   const data = { projectId: id, userId: teacherId, isVideoOn: true };
   listeners.get("webrtc:video-state")!(data);
-  assert.deepEqual(signals, [{ room: id, event: "webrtc:video-state", data }]);
+  assert.deepEqual(signals, [{ room: id, event: "webrtc:video-state", data: { ...data, userName: undefined, isSpeaking: false } }]);
   assert.ok(listeners.has("webrtc:offer"));
   assert.ok(listeners.has("classroom:media:join"));
 });
