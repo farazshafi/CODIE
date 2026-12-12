@@ -11,6 +11,7 @@ import { generateRoomId } from "../utils/generateRoomId"
 import { HttpError } from "../utils/HttpError"
 import { IRoomService } from "./interface/IRoomService"
 import { logger } from "../utils/logger"
+import { LiveKitMediaService } from "./LiveKitMediaService";
 
 export class RoomServices implements IRoomService {
     constructor(
@@ -71,6 +72,11 @@ export class RoomServices implements IRoomService {
             if (room.owner.toString() === userId) throw new HttpError(400, "The owner role cannot be changed")
             const updatedRoom = await this._roomRepository.findRoomAndUpdateRole(roomId, role, userId)
             if (!updatedRoom) throw new HttpError(404, "Collaborator not found")
+            await LiveKitMediaService.fromEnv().setPermissions("project-" + String(room.projectId), userId, {
+                canPublish: true, canSubscribe: true,
+                canPublishSources: ["camera", "microphone"],
+                canPublishData: false, canUpdateOwnMetadata: false,
+            }).catch(error => logger.warn({ err: error }, "Could not update collaborator media permissions"));
             return updatedRoom
         } catch (error) {
             if (error instanceof HttpError) {
@@ -216,6 +222,7 @@ export class RoomServices implements IRoomService {
             if (!updatedContributers) {
                 throw new HttpError(404, "Cannot find User in contributers")
             }
+            await LiveKitMediaService.fromEnv().remove("project-" + projectId, userId).catch(error => logger.warn({ err: error }, "Could not revoke collaborator media"));
             return updatedContributers
         } catch (error) {
             if (error instanceof HttpError) {

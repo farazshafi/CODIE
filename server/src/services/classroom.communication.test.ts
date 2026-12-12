@@ -525,7 +525,7 @@ test("signed SFU join events reconcile a connection concurrent with removal", as
   await endedClass.media.handleWebhook(token, event);
   assert.equal(endedClass.calls.at(-2)?.method, "DeleteRoom");
 });
-test("personal huddle communication stays registered alongside classroom SFU admission", () => {
+test("project LiveKit admission and huddle controls stay registered alongside classroom media", () => {
   const id = "507f1f77bcf86cd799439066";
   const listeners = new Map<string, (data: any) => void>();
   const signals: Array<{ room: string; event: string; data: unknown }> = [];
@@ -545,7 +545,8 @@ test("personal huddle communication stays registered alongside classroom SFU adm
   const data = { projectId: id, userId: teacherId, isVideoOn: true };
   listeners.get("webrtc:video-state")!(data);
   assert.deepEqual(signals, [{ room: id, event: "webrtc:video-state", data: { ...data, userName: undefined, isSpeaking: false } }]);
-  assert.ok(listeners.has("webrtc:offer"));
+  assert.ok(listeners.has("project:media:join"));
+  assert.equal(listeners.has("webrtc:offer"), false);
   assert.ok(listeners.has("classroom:media:join"));
 });
 

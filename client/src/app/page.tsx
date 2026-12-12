@@ -135,7 +135,7 @@ const page = async () => {
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
               <FeatureCard
                 icon={<Video className="w-10 h-10 text-green-400" />}
-                title="WebRTC Video & Audio Huddles"
+                title="LiveKit Video & Audio Huddles"
                 description="Integrated face-to-face video grid, audio waveform visualizers, mic toggles, and raised hands directly inside the editor."
               />
               <FeatureCard

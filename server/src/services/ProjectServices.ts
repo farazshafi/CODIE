@@ -20,6 +20,7 @@ import { IRoomService } from './interface/IRoomService';
 import redis from '../config/redis';
 import { IDiscoverRepository } from '../repositories/interface/IDiscoverRepository';
 import { logger } from '../utils/logger';
+import { LiveKitMediaService } from './LiveKitMediaService';
 
 export class ProjectService implements IProjectService {
     constructor(
@@ -174,6 +175,7 @@ export class ProjectService implements IProjectService {
             }
             await redis.del("project:" + id + ":collaboration-enabled", "project:" + id + ":roles", "huddle:" + id);
             await redis.publish("collab:project-reset:" + id, "");
+            if (!enabled) await LiveKitMediaService.fromEnv().close("project-" + id).catch(error => logger.warn({ err: error }, "Could not close project media room"));
             this.events.resetProjectRoom(id, "project:mode-changed", enabled);
             return this.getProjectById(id);
         });
@@ -200,6 +202,7 @@ export class ProjectService implements IProjectService {
                 });
             } finally { await session.endSession(); }
             this.events.resetProjectRoom(projectId, "project:deleted");
+            await LiveKitMediaService.fromEnv().close("project-" + projectId).catch(error => logger.warn({ err: error }, "Could not close deleted project media room"));
             await redis.del("project:" + projectId + ":collaboration-enabled", "project:" + projectId + ":roles", "huddle:" + projectId, "room:" + projectId + ":users");
             await redis.publish("collab:project-reset:" + projectId, "");
             return { message: "Project and associated room deleted successfully." };

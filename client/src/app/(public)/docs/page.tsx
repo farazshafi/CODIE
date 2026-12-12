@@ -209,13 +209,13 @@ export default function DocsPage() {
                             <h2 className="text-2xl font-bold">Video & Audio Huddles</h2>
                         </div>
                         <div className="space-y-4 text-gray-300 leading-relaxed">
-                            <p>CODIE includes browser-native WebRTC video and audio — no plugins, no third-party apps required.</p>
+                            <p>CODIE includes LiveKit video and audio huddles directly in the browser — no plugins or separate apps required.</p>
                             <h3 className="text-lg font-semibold text-white mt-6 mb-2">Starting a huddle</h3>
                             <ol className="list-none space-y-3">
                                 {[
                                     'Inside the editor, locate the Huddle bar at the bottom of the screen.',
-                                    'Click the camera icon to join with video, or the microphone icon for audio-only.',
-                                    'Your browser will request camera and microphone permissions — click "Allow".',
+                                    'Click Join Huddle to connect with audio.',
+                                    'Allow microphone access when your browser asks; turn on the camera after joining if needed.',
                                     'Other room participants will see a notification to join the huddle.',
                                     'Video tiles appear in a draggable grid overlay. Resize or minimise as needed.',
                                 ].map((step, i) => (

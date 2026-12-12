@@ -3,15 +3,30 @@ import { IEventHandler } from "./EventHandler";
 import redis from "../../config/redis";
 import { requireProjectAccess } from "../../services/projectAccess";
 import { logger } from "../../utils/logger";
+import { LiveKitMediaService } from "../../services/LiveKitMediaService";
+import { HttpError } from "../../utils/HttpError";
 
-type Signal = { projectId: string; targetUserId?: string; targetSocketId?: string; offer?: unknown; answer?: unknown; candidate?: unknown; isSpeaking?: boolean; isVideoOn?: boolean };
+type Signal = { projectId: string; targetUserId?: string; isSpeaking?: boolean; isVideoOn?: boolean };
 type Participant = { socketId: string; userId: string; userName: string };
 const key = (id: string) => "huddle:" + id;
 
 export class WebRTCEvents implements IEventHandler {
-    constructor(private readonly io: Server) {}
+    constructor(private readonly io: Server, private readonly media = LiveKitMediaService.fromEnv()) {}
 
     register(socket: Socket) {
+        socket.on("project:media:join", async (data: { projectId?: string } | undefined, ack?: (result: object) => void) => {
+            if (typeof ack !== "function") return;
+            try {
+                const projectId = data?.projectId;
+                if (!projectId || socket.data.projectId !== projectId || !socket.rooms.has(projectId)) throw new HttpError(403, "Join the project first");
+                await requireProjectAccess(projectId, socket.data.userId);
+                const grants = { canPublish: true, canSubscribe: true, canPublishSources: ["camera", "microphone"] as ("camera" | "microphone")[], canPublishData: false as const, canUpdateOwnMetadata: false as const };
+                const session = await this.media.createSession("project-" + projectId.toLowerCase(), socket.data.userId, socket.data.userName || "Developer", grants);
+                ack({ ok: true, ...session });
+            } catch (error) {
+                ack({ ok: false, error: error instanceof HttpError ? error.message : "Project media is unavailable" });
+            }
+        });
         const bind = (event: string, handler: (data: Signal) => Promise<void>) => {
             socket.on("webrtc:" + event, (data: Signal) => {
                 if (typeof data?.projectId !== "string" || !socket.rooms.has(data.projectId)) return;
@@ -34,20 +49,6 @@ export class WebRTCEvents implements IEventHandler {
         bind("leave-huddle", async ({ projectId }) => {
             if (socket.data.huddleProjectId === projectId) await this.onDisconnect(socket);
         });
-
-        for (const [event, field] of [["offer", "offer"], ["answer", "answer"], ["ice-candidate", "candidate"]] as const) {
-            bind(event, async data => {
-                if (socket.data.huddleProjectId !== data.projectId || !data[field] || typeof data[field] !== "object") return;
-                if (JSON.stringify(data[field]).length > 32_000) return;
-                const peers = await this.members(data.projectId);
-                const peer = peers.find(p => p.userId === data.targetUserId && (!data.targetSocketId || p.socketId === data.targetSocketId));
-                if (!peer || !peers.some(p => p.socketId === socket.id)) return;
-                this.io.to(peer.socketId).emit("webrtc:" + event, {
-                    [field]: data[field], senderUserId: socket.data.userId, senderSocketId: socket.id,
-                    targetUserId: peer.userId, targetSocketId: peer.socketId,
-                });
-            });
-        }
 
         for (const [request, event] of [["speaking-state", "speaking-state"], ["video-state", "video-state"], ["raise-hand", "hand-raised"], ["lower-hand", "hand-lowered"]] as const) {
             bind(request, async data => {

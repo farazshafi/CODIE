@@ -23,6 +23,7 @@ import commentRouter from "./routes/commentRouter";
 import executeRouter from "./routes/executeRouter";
 import { classroomMediaService, socketEventPublisher } from "./container";
 import { HttpError } from "./utils/HttpError";
+import { requireProjectAccess } from "./services/projectAccess";
 import classroomRouter from "./routes/classroomRouter";
 import cors from "cors";
 import { getAllowedOrigins, isOriginAllowed } from "./config/origins";
@@ -37,7 +38,22 @@ app.post("/api/livekit/webhook", express.raw({ type: ["application/webhook+json"
   if (!token || !Buffer.isBuffer(req.body)) { res.sendStatus(401); return; }
   try {
     const activity = await classroomMediaService.handleWebhook(token, req.body);
-    await recordMediaEvent(LiveKitMediaService.fromEnv().verifyWebhook(token, req.body));
+    const media = LiveKitMediaService.fromEnv();
+    const event = media.verifyWebhook(token, req.body);
+    if (event.event === "participant_joined" && /^project-[a-f\d]{24}$/i.test(event.room?.name || "") && /^[a-f\d]{24}$/i.test(event.participant?.identity || "")) {
+      const room = event.room!.name!;
+      const userId = event.participant!.identity!;
+      try {
+        await requireProjectAccess(room.slice(8), userId);
+        await media.setPermissions(room, userId, { canPublish: true, canSubscribe: true,
+          canPublishSources: ["camera", "microphone"],
+          canPublishData: false, canUpdateOwnMetadata: false });
+      } catch (error) {
+        if (!(error instanceof HttpError) || ![403, 404].includes(error.statusCode)) throw error;
+        await media.remove(room, userId);
+      }
+    }
+    await recordMediaEvent(event);
     if (activity) socketEventPublisher.publishClassroomEvent(activity.classroomId, "classroom:media:activity", activity);
     res.sendStatus(204);
   } catch (error) {
