@@ -8,8 +8,7 @@ interface useState {
     ownerId: string | null;
     isContributionEnabled: boolean;
     collaborationEnabled: boolean;
-    collaborationPaused: boolean;
-    setCollaborationMode: (enabled: boolean, paused: boolean) => void;
+    setCollaborationMode: (enabled: boolean) => void;
     setRoomId: (roomId: string | null) => void;
     setProjectId: (projectId: string | null) => void;
     setUserRole: (role: "owner" | "editor" | "viewer" | null) => void;
@@ -19,8 +18,7 @@ interface useState {
 
 export const useEditorStore = create<useState>((set) => ({
             collaborationEnabled: false,
-            collaborationPaused: false,
-            setCollaborationMode: (collaborationEnabled, collaborationPaused) => set({ collaborationEnabled, collaborationPaused }),
+            setCollaborationMode: (collaborationEnabled) => set({ collaborationEnabled }),
             roomId: null,
             projectId: null,
             userRole: null,

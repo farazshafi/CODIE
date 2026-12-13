@@ -165,14 +165,14 @@ export function useProjectLiveKit({ projectId, userId, userRole }: Options) {
         socket.on("webrtc:user-joined-huddle", joined); socket.on("webrtc:user-left-huddle", left);
         socket.on("webrtc:hand-raised", raised); socket.on("webrtc:hand-lowered", lowered);
         socket.on("webrtc:force-muted", forceMute); socket.on("webrtc:force-muted-all", forceMuteAll);
-        socket.on("disconnect", leaveHuddle); socket.on("project:mode-changed", reset);
+        socket.on("disconnect", leaveHuddle);
         socket.on("project:deleted", reset); socket.on("collaboration-permission-changed", reset);
         return () => {
             clearTimeout(pulse);
             socket.off("webrtc:user-joined-huddle", joined); socket.off("webrtc:user-left-huddle", left);
             socket.off("webrtc:hand-raised", raised); socket.off("webrtc:hand-lowered", lowered);
             socket.off("webrtc:force-muted", forceMute); socket.off("webrtc:force-muted-all", forceMuteAll);
-            socket.off("disconnect", leaveHuddle); socket.off("project:mode-changed", reset);
+            socket.off("disconnect", leaveHuddle);
             socket.off("project:deleted", reset); socket.off("collaboration-permission-changed", reset);
             leaveHuddle();
         };

@@ -183,9 +183,12 @@ export class CollaborationDocumentManager {
         return withProjectLock(projectId, async () => {
             const project = await this.projectRepository.findById(projectId);
             if (!project) throw new HttpError(404, "Project not found");
-            const { doc } = await loadProjectDocument(projectId, project.projectCode);
+            const { doc, snapshot } = await loadProjectDocument(projectId, project.projectCode);
             try {
                 const state = Y.encodeStateAsUpdate(doc);
+                if (!snapshot) {
+                    await CollaborationSnapshotModel.updateOne({ projectId }, { state: Buffer.from(state) }, { upsert: true });
+                }
                 const hot = await this.get(projectId);
                 Y.applyUpdate(hot.doc, state);
                 return { state, language: project.projectLanguage };
@@ -193,10 +196,10 @@ export class CollaborationDocumentManager {
         });
     }
 
-    async acceptUpdate(projectId: string, update: Uint8Array, authorize?: () => Promise<boolean>, allowLegacy = false): Promise<void> {
+    async acceptUpdate(projectId: string, update: Uint8Array, authorize?: () => Promise<boolean>): Promise<void> {
         await withProjectLock(projectId, async () => {
             const project = await this.projectRepository.findById(projectId);
-            if (!project || (!project.collaborationEnabled && (!allowLegacy || project.collaborationPaused)) || (authorize && !await authorize())) {
+            if (!project || (authorize && !await authorize())) {
                 throw new HttpError(403, "Project editing is unavailable");
             }
             const { doc } = await this.get(projectId);
@@ -294,7 +297,7 @@ export class CollaborationDocumentManager {
                     if (updates.length) {
                         await CollaborationSnapshotModel.updateOne({ projectId }, { state: Buffer.from(Y.encodeStateAsUpdate(doc)) }, { upsert: true });
                         await CollaborationUpdateModel.deleteMany({ _id: { $in: updates.map(row => row._id) } });
-                        if (project.collaborationEnabled) await this.projectRepository.updateCode(projectId, doc.getText("code").toString());
+                        await this.projectRepository.updateCode(projectId, doc.getText("code").toString());
                     }
                 } finally { doc.destroy(); }
             });

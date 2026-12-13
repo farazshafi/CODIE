@@ -36,9 +36,6 @@ export class ProjectRepository extends BaseRepository<IProject> implements IProj
         return await this.model.findByIdAndUpdate(projectId, { projectCode: code }, { new: true });
     }
 
-    async setCollaborationEnabled(projectId: string, enabled: boolean): Promise<IProject | null> {
-        return this.model.findByIdAndUpdate(projectId, { collaborationEnabled: enabled }, { new: true });
-    }
 
     async getProjectByIds(ids: string[]): Promise<IProject[]> {
         return await this.model.find({ _id: { "$in": ids } });

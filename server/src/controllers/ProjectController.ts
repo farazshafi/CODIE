@@ -96,26 +96,10 @@ export class ProjectController {
     }
   };
 
-  saveCode = async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { code, projectId } = req.body;
-      const updatedCode = await this._projectService.saveCode(projectId, code, req.user.id);
-      const response = new ApiResponse(HttpStatusCode.OK, { success: true, data: updatedCode }, "succesfully code saved")
-      res.status(response.statusCode).json(response)
-    } catch (err) {
-      next(err);
-    }
-  };
-
-  setCollaborationEnabled = async (req: Request, res: Response, next: NextFunction) => {
+  enableCollaboration = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
-      const { enabled } = req.body;
-      if (typeof enabled !== "boolean") {
-        res.status(HttpStatusCode.BAD_REQUEST).json({ message: "enabled must be a boolean" });
-        return;
-      }
-      const updated = await this._projectService.setCollaborationEnabled(id, enabled, req.user.id);
+      const updated = await this._projectService.enableCollaboration(id, req.user.id);
       res.status(HttpStatusCode.OK).json({ success: true, data: updated });
     } catch (err) { next(err); }
   };

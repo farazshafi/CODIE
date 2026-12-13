@@ -48,7 +48,7 @@ const EditorContent = () => {
         const state = useEditorStore.getState();
         if (state.projectId === id) useEditorStore.setState({
             projectId: null, roomId: null, isContributionEnabled: false, userRole: null, ownerId: null,
-            collaborationEnabled: false, collaborationPaused: false,
+            collaborationEnabled: false,
         });
     }, [id]);
 
@@ -60,18 +60,16 @@ const EditorContent = () => {
         const deleted = (data: { projectId: string }) => {
             if (data.projectId === id) router.replace("/dashboard");
         };
-        const modeChanged = (data: { projectId: string; enabled: boolean }) => {
-            if (data.projectId !== id) return;
-            if (!data.enabled && useEditorStore.getState().userRole !== "owner") router.replace("/dashboard");
-            else window.location.reload();
+        const collaborationEnabled = (data: { projectId: string }) => {
+            if (data.projectId === id) useEditorStore.getState().setCollaborationMode(true);
         };
         socket.on("collaboration-permission-changed", removed);
         socket.on("project:deleted", deleted);
-        socket.on("project:mode-changed", modeChanged);
+        socket.on("project:collaboration-enabled", collaborationEnabled);
         return () => {
             socket.off("collaboration-permission-changed", removed);
             socket.off("project:deleted", deleted);
-            socket.off("project:mode-changed", modeChanged);
+            socket.off("project:collaboration-enabled", collaborationEnabled);
         };
     }, [socket, id, router]);
 

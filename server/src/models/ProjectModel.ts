@@ -6,7 +6,6 @@ export interface IProjectBase {
     projectCode: string;
     userId: mongoose.Types.ObjectId;
     collaborationEnabled: boolean;
-    collaborationPaused?: boolean;
 }
 
 export interface IProject extends IProjectBase, Document {}
@@ -17,7 +16,6 @@ const ProjectSchema: Schema = new Schema(
         projectLanguage: { type: String, required: true },
         projectCode: { type: String, required: true },
         userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
-        collaborationPaused: { type: Boolean, default: false },
         collaborationEnabled: { type: Boolean, default: false },
     },
     {

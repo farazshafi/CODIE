@@ -118,11 +118,11 @@ Retained Dockerfiles, Compose files, Kubernetes manifests, Nginx and ECR/EC2 wor
 
 ### Collaboration
 
-Set `YJS_COLLABORATION_ENABLED=true` consistently across replicas sharing MongoDB/Redis. Owners enable/disable saved projects with `PUT /api/project/collaboration/<projectId>` and `{"enabled":true}` or `false`. Legacy rooms keep their legacy edit path until enabled. Keep `YJS_COLLABORATION_LAB_ENABLED` off in production unless the experimental `/collaboration-lab/<projectId>` route is intentionally exposed.
+Projects always use Yjs, including solo editing; no Yjs environment flag is required. Owners enable access for collaborators with `PUT /api/project/collaboration/<projectId>`. Sharing changes preserve the document and do not reload the editor.
 
 Monaco binds to shared Yjs text with authenticated role checks, durable MongoDB updates/snapshots and Redis delivery between instances. Awareness carries transient cursors/selections and is never persisted. Clients track acknowledgements, retry while open and reconcile after reconnecting; unacknowledged edits are not browser drafts. Monitor persistence errors and compaction. Snapshots are recovery checkpoints, not user-facing history.
 
-Before rollout reconcile duplicate `rooms.projectId` records, preserving roles, codes, chat, invitations and requests. Verify the unique `rooms.projectId` index and message history index `{roomId:1,createdAt:-1,_id:-1}`. No `collaborationPaused` backfill is required. Disabling collaboration saves durable code to the individual editor and suspends memberships; re-enabling restores them. Chat displays the latest 200 messages. Project deletion removes database chat; Cloudinary uploads need their own retention policy.
+Before rollout reconcile duplicate `rooms.projectId` records, preserving roles, codes, chat, invitations and requests. Verify the unique `rooms.projectId` index and message history index `{roomId:1,createdAt:-1,_id:-1}`. Once enabled, collaboration stays enabled; memberships persist until explicitly removed. Chat displays the latest 200 messages. Project deletion removes database chat; Cloudinary uploads need their own retention policy.
 
 Project huddles use peer mesh and STUN; restrictive networks need TURN. Disconnected browsers must rejoin calls.
 

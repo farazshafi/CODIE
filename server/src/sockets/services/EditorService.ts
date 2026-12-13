@@ -30,10 +30,6 @@ export class EditorService implements IEditorService {
         return await this._roomRepository.getRoomByProjectId(projectId)
     }
 
-    async saveCode(projectId: string, code: string): Promise<void> {
-        await this._projectRepository.updateCode(projectId, code)
-    }
-
     async isUserOnline(projectId: string, userId: string): Promise<boolean> {
         return await this._onlineUserRepo.isUserOnline(projectId, userId)
     }
@@ -47,7 +43,7 @@ export class EditorService implements IEditorService {
         if (!project) return null;
         if (project.userId.toString() === userId) return "owner";
 
-        if (project.collaborationPaused) return null;
+        if (!project.collaborationEnabled) return null;
         const room = await this._roomRepository.getRoomByProjectId(projectId);
         const collaborator = room?.collaborators?.find((item: any) => {
             const collaboratorId = item.user?._id?.toString?.() || item.user?.toString?.();

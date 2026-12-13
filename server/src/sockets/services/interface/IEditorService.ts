@@ -6,7 +6,6 @@ export interface IEditorService {
     getOnlineUsers(projectId: string): Promise<string[]>;
     leaveRoom(projectId: string, userId: string, socketId: string): Promise<string[]>
     getRoomByProjectId(projectId: string): Promise<IRoom>;
-    saveCode(projectId: string, code: string): Promise<void>;
     isUserOnline(projectId: string, userId: string): Promise<boolean>;
     getSocketIdByUserId(userId: string, projectId: string): Promise<string | null>
     getProjectRole(projectId: string, userId: string): Promise<"owner" | "editor" | "viewer" | null>;

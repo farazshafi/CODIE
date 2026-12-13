@@ -44,8 +44,12 @@ export class SocketEventPublisher {
         this.io = io;
     }
 
-    resetProjectRoom(projectId: string, event: "project:mode-changed" | "project:deleted", enabled?: boolean): void {
-        this.io?.to(projectId).emit(event, { projectId, enabled });
+    enableProjectSharing(projectId: string): void {
+        this.io?.to(projectId).emit("project:collaboration-enabled", { projectId });
+    }
+
+    resetProjectRoom(projectId: string, event: "project:deleted"): void {
+        this.io?.to(projectId).emit(event, { projectId });
         this.io?.in(projectId).socketsLeave(projectId);
     }
 

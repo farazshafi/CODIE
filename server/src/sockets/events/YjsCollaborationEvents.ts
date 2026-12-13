@@ -17,9 +17,6 @@ interface YjsUpdateEvent extends ProjectEvent {
 }
 
 export class YjsCollaborationEvents implements IEventHandler {
-    private readonly labEnabled = String(process.env.YJS_COLLABORATION_LAB_ENABLED).toLowerCase() === "true";
-    private readonly collaborationEnabled = String(process.env.YJS_COLLABORATION_ENABLED).toLowerCase() === "true";
-
     constructor(
         private readonly editorService: IEditorService,
         private readonly documents: CollaborationDocumentManager,
@@ -43,7 +40,6 @@ export class YjsCollaborationEvents implements IEventHandler {
     private async handleSyncRequest(data: ProjectEvent, socket: Socket): Promise<void> {
         const projectId = this.getJoinedProject(data, socket);
         if (!projectId) return;
-        if (!await this.isEnabled(socket, projectId)) return;
         const userId = socket.data.userId as string | undefined;
         if (!userId || !await this.editorService.getCachedProjectRole(projectId, userId)) {
             socket.emit("collaboration-error", { message: "You do not have access to this project" });
@@ -68,7 +64,6 @@ export class YjsCollaborationEvents implements IEventHandler {
         const projectId = this.getJoinedProject(data, socket);
         const userId = socket.data.userId as string | undefined;
         if (!projectId || !userId) return false;
-        if (!await this.isEnabled(socket, projectId)) return false;
         if (!this.consumeUpdateLimit(socket)) return false;
 
         const update = this.asUint8Array(data.update);
@@ -87,18 +82,8 @@ export class YjsCollaborationEvents implements IEventHandler {
             if (!socket.rooms.has(projectId)) return false;
             const currentRole = await this.editorService.getProjectRole(projectId, userId);
             return currentRole === "owner" || currentRole === "editor";
-        }, this.labEnabled);
-        return true;
-    }
-
-    private async isEnabled(socket: Socket, projectId: string): Promise<boolean> {
-        const projectEnabled = await this.documents.isProjectEnabled(projectId);
-        if (projectEnabled && this.collaborationEnabled) return true;
-        if (this.labEnabled) return true;
-        socket.emit("collaboration-error", {
-            message: "Collaborative editing is disabled for this project.",
         });
-        return false;
+        return true;
     }
 
     private getJoinedProject(data: ProjectEvent, socket: Socket): string | null {

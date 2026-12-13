@@ -32,18 +32,8 @@ export const deleteProjectApi = async (projectId: string) => {
     }
 }
 
-export const saveCodeApi = async (data: { projectId: string, code: string }) => {
-    try {
-        const response = await API.put(`${API_BASE_URL}/save_code`, data)
-        return response.data
-    } catch (err) {
-        console.log("Error while saving code", err)
-        throw err
-    }
-}
-
-export const setProjectCollaborationApi = async (data: { projectId: string, enabled: boolean }) => {
-    const response = await API.put(`${API_BASE_URL}/collaboration/${data.projectId}`, { enabled: data.enabled });
+export const enableProjectCollaborationApi = async (projectId: string) => {
+    const response = await API.put(`${API_BASE_URL}/collaboration/${projectId}`);
     return response.data;
 }
 

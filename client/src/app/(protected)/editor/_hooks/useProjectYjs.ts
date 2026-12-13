@@ -11,7 +11,7 @@ import { toast } from "sonner";
 export type ProjectCursors = Record<string, { line: number; column: number; name: string; color: string }>;
 
 type Options = {
-  collaborationEnabled: boolean; socket: Socket | null; projectId: string;
+  projectReady: boolean; socket: Socket | null; projectId: string;
   userId?: string; userName?: string; editorReady: boolean;
   editorRef: RefObject<monaco.editor.IStandaloneCodeEditor | null>;
   isEditable: boolean; isEditableRef: RefObject<boolean>;
@@ -19,7 +19,7 @@ type Options = {
   setRemoteCursors: (cursors: ProjectCursors) => void;
 };
 
-export function useProjectYjs({ collaborationEnabled, socket, projectId, userId, userName, editorReady,
+export function useProjectYjs({ projectReady, socket, projectId, userId, userName, editorReady,
   editorRef, isEditable, isEditableRef, setLanguage, setRemoteCursors }: Options) {
   const [collaborationSynced, setCollaborationSynced] = useState(false);
   const collaborationDocRef = useRef<Y.Doc | null>(null);
@@ -28,7 +28,7 @@ export function useProjectYjs({ collaborationEnabled, socket, projectId, userId,
   const pending = useRef<Uint8Array[]>([]);
 
   useEffect(() => {
-    if (!collaborationEnabled || !socket || !projectId || !userId || !editorReady || !editorRef.current) return;
+    if (!projectReady || !socket || !projectId || !userId || !editorReady || !editorRef.current) return;
     const doc = collaborationDocRef.current || new Y.Doc();
     collaborationDocRef.current = doc;
     const awareness = new Awareness(doc);
@@ -229,14 +229,14 @@ export function useProjectYjs({ collaborationEnabled, socket, projectId, userId,
       collaborationDocRef.current = null;
       doc.destroy();
     };
-  }, [collaborationEnabled, socket, projectId, userId, userName, editorReady, setLanguage]);
+  }, [projectReady, socket, projectId, userId, userName, editorReady, setLanguage]);
 
   useEffect(() => {
     const doc = collaborationDocRef.current;
     const awareness = awarenessRef.current;
     const editor = editorRef.current;
     const model = editor?.getModel();
-    if (!collaborationEnabled || !collaborationSynced || !socket?.connected || !doc || !awareness || !editor || !model) return;
+    if (!projectReady || !collaborationSynced || !socket?.connected || !doc || !awareness || !editor || !model) return;
 
     if (!isEditable) {
       if (awareness.getLocalState()?.user) {
@@ -263,7 +263,7 @@ export function useProjectYjs({ collaborationEnabled, socket, projectId, userId,
       clientId: doc.clientID,
       update: encodeAwarenessUpdate(awareness, [doc.clientID]),
     });
-  }, [collaborationEnabled, collaborationSynced, isEditable, socket, projectId, userName]);
+  }, [projectReady, collaborationSynced, isEditable, socket, projectId, userName]);
 
 
   return collaborationSynced;

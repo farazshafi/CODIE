@@ -9,10 +9,10 @@ export function validateProjectId(id: string) {
 
 export async function requireProjectAccess(projectId: string, userId: string, minimum: "viewer" | "editor" | "owner" = "viewer") {
     validateProjectId(projectId);
-    const project = await ProjectModel.findById(projectId).select("userId collaborationPaused").lean();
+    const project = await ProjectModel.findById(projectId).select("userId collaborationEnabled").lean();
     if (!project) throw new HttpError(404, "Project not found");
     if (String(project.userId) === userId) return "owner" as const;
-    if (project.collaborationPaused) throw new HttpError(403, "Project collaboration is disabled");
+    if (!project.collaborationEnabled) throw new HttpError(403, "Project collaboration is disabled");
     if (minimum === "owner") throw new HttpError(403, "Only the project owner can do this");
     
     const room = await RoomModel.findOne({ projectId, "collaborators.user": userId }).select("collaborators").lean();
@@ -24,8 +24,8 @@ export async function requireProjectAccess(projectId: string, userId: string, mi
 }
 
 export async function requireOpenProjectRoom(projectId: string) {
-    const project = await ProjectModel.findById(projectId).select("collaborationPaused").lean();
-    if (!project || project.collaborationPaused) throw new HttpError(409, "Project collaboration is unavailable");
+    const project = await ProjectModel.findById(projectId).select("collaborationEnabled").lean();
+    if (!project || !project.collaborationEnabled) throw new HttpError(409, "Project collaboration is unavailable");
 }
 
 export async function requireRoomAccess(code: unknown, userId: string, minimum: "viewer" | "owner" = "viewer") {

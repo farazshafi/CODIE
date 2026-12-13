@@ -50,10 +50,26 @@ export class ProjectService implements IProjectService {
                 throw new HttpError(400, "You have reached the maximum number of projects, Upgrade your plan.");
             }
 
-            return await this._projectRepository.create({
-                ...data,
-                userId: new mongoose.Types.ObjectId(data.userId)
-            });
+            const session = await mongoose.startSession();
+            const doc = new Y.Doc();
+            try {
+                doc.getText("code").insert(0, data.projectCode);
+                let created!: IProject;
+                await session.withTransaction(async () => {
+                    const rows = await ProjectModel.create([{
+                        projectName: data.projectName, projectLanguage: data.projectLanguage,
+                        projectCode: data.projectCode, userId: new mongoose.Types.ObjectId(data.userId),
+                        collaborationEnabled: false,
+                    }], { session });
+                    created = rows[0];
+                    await CollaborationSnapshotModel.create([{
+                        projectId: String(created._id), state: Buffer.from(Y.encodeStateAsUpdate(doc)),
+                        throughAt: new Date(),
+                    }], { session });
+                });
+                return created;
+            } finally { doc.destroy(); await session.endSession(); }
+
         } catch (error) {
 
             if (error instanceof HttpError) {
@@ -134,49 +150,16 @@ export class ProjectService implements IProjectService {
         return project;
     }
 
-    async saveCode(id: string, updatedCode: string, actorId: string): Promise<IProject> {
-        return withProjectLock(id, async () => {
-            await requireProjectAccess(id, actorId, "editor");
-            const project = await this.getProjectById(id);
-            if (project.collaborationEnabled) throw new HttpError(409, "Use collaborative saving for this project");
-            return this._projectRepository.updateCode(id, updatedCode);
-        });
-    }
-
-     async setCollaborationEnabled(id: string, enabled: boolean, actorId: string): Promise<IProject> {
+     async enableCollaboration(id: string, actorId: string): Promise<IProject> {
         return withProjectLock(id, async () => {
             await requireProjectAccess(id, actorId, "owner");
             const project = await this.getProjectById(id);
-            if (Boolean(project.collaborationEnabled) === enabled && !(!enabled && !project.collaborationPaused)) return project;
-            if (enabled && process.env.YJS_COLLABORATION_ENABLED?.toLowerCase() !== "true") {
-                throw new HttpError(503, "Live collaboration is unavailable on this server");
-            }
-            const { doc } = await loadProjectDocument(id, project.projectCode);
-            const code = doc.getText("code");
-            if (enabled && code.toString() !== project.projectCode) {
-                doc.transact(() => { code.delete(0, code.length); code.insert(0, project.projectCode); });
-            }
-            const session = await mongoose.startSession();
-            try {
-                await session.withTransaction(async () => {
-                    await CollaborationSnapshotModel.updateOne({ projectId: id }, {
-                        state: Buffer.from(Y.encodeStateAsUpdate(doc)), throughAt: new Date(),
-                    }, { upsert: true, session });
-                    await CollaborationUpdateModel.deleteMany({ projectId: id }, { session });
-                    await ProjectModel.updateOne({ _id: id }, { $set: {
-                        collaborationEnabled: enabled,
-                        collaborationPaused: !enabled,
-                        ...(!enabled && project.collaborationEnabled ? { projectCode: code.toString() } : {}),
-                    } }, { session });
-                });
-            } finally {
-                doc.destroy();
-                await session.endSession();
-            }
+            if (project.collaborationEnabled) return project;
+            await ProjectModel.updateOne({ _id: id }, { $set: {
+                collaborationEnabled: true,
+            } });
             await redis.del("project:" + id + ":collaboration-enabled", "project:" + id + ":roles", "huddle:" + id);
-            await redis.publish("collab:project-reset:" + id, "");
-            if (!enabled) await LiveKitMediaService.fromEnv().close("project-" + id).catch(error => logger.warn({ err: error }, "Could not close project media room"));
-            this.events.resetProjectRoom(id, "project:mode-changed", enabled);
+            this.events.enableProjectSharing(id);
             return this.getProjectById(id);
         });
     }
@@ -213,7 +196,9 @@ export class ProjectService implements IProjectService {
         try {
             const project = await this._projectRepository.findById(id);
             if (project) {
-                return project;
+                const { doc } = await withProjectLock(id, () => loadProjectDocument(id, project.projectCode));
+                try { project.projectCode = doc.getText("code").toString(); return project; }
+                finally { doc.destroy(); }
             } else {
                 throw new HttpError(404, "Project not found");
             }

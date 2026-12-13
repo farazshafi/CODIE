@@ -18,8 +18,6 @@ interface AwarenessEvent {
 interface SocketAwarenessIdentity { projectId: string; clientId: number; }
 
 export class YjsAwarenessEvents implements IEventHandler {
-    private readonly labEnabled = String(process.env.YJS_COLLABORATION_LAB_ENABLED).toLowerCase() === "true";
-    private readonly collaborationEnabled = String(process.env.YJS_COLLABORATION_ENABLED).toLowerCase() === "true";
     private readonly socketQueues = new WeakMap<Socket, Promise<void>>();
 
     constructor(
@@ -47,7 +45,7 @@ export class YjsAwarenessEvents implements IEventHandler {
 
     private async handleUpdate(data: AwarenessEvent, socket: Socket): Promise<void> {
         const projectId = this.getJoinedProject(data, socket);
-        if (!projectId || !await this.isEnabled(projectId)) return;
+        if (!projectId) return;
         const userId = socket.data.userId as string | undefined;
         if (!userId) return;
         const role = await this.editorService.getCachedProjectRole(projectId, userId);
@@ -92,11 +90,6 @@ export class YjsAwarenessEvents implements IEventHandler {
         } finally {
             delete socket.data.collabAwareness;
         }
-    }
-
-    private async isEnabled(projectId: string): Promise<boolean> {
-        if (this.labEnabled) return true;
-        return this.collaborationEnabled && await this.documents.isProjectEnabled(projectId);
     }
 
     private getJoinedProject(data: AwarenessEvent, socket: Socket): string | null {

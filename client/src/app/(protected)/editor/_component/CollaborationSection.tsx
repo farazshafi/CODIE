@@ -14,7 +14,7 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { setProjectCollaborationApi } from "@/apis/projectApi";
+import { enableProjectCollaborationApi } from "@/apis/projectApi";
 import { flushProjectEdits } from "../_hooks/projectEditFlush";
 import InvitationModal from "./InvitationModal";
 import RoomRequests from "./RoomRequests";
@@ -23,7 +23,6 @@ const CollaborationSection = () => {
     const [hasRoom, setHasRoom] = useState(false);
     const [isChanging, setIsChanging] = useState(false);
     const live = useEditorStore((state) => state.collaborationEnabled);
-    const paused = useEditorStore((state) => state.collaborationPaused);
     const [showInvitationModal, setShowInvitationModal] = useState(false);
     const [copyMessage, setCopyMessage] = useState("Click to copy");
     const [tooltipOpen, setTooltipOpen] = useState(false);
@@ -45,7 +44,7 @@ const CollaborationSection = () => {
             setRoomId(res.data.roomId);
             setHasRoom(true);
             setOwnerIdInStore(res.data.owner);
-            setContributionEnabled(!paused);
+            setContributionEnabled(live);
         },
         onError() {
             setHasRoom(false);
@@ -54,14 +53,15 @@ const CollaborationSection = () => {
         },
     });
 
-    const handleCollaboration = async (enabled: boolean) => {
+    const handleCollaboration = async () => {
         if (typeof id !== "string" || isChanging) return;
         setIsChanging(true);
         try {
             await flushProjectEdits(id);
-            if (enabled && !hasRoom) await ensureProjectRoomApi(id);
-            await setProjectCollaborationApi({ projectId: id, enabled });
-            window.location.reload();
+            if (!hasRoom) await ensureProjectRoomApi(id);
+            await enableProjectCollaborationApi(id);
+            useEditorStore.getState().setCollaborationMode(true);
+            getRoomByProjectId(id);
         } catch (error) {
             toast.error(error instanceof Error ? error.message : "Could not change collaboration");
         } finally { setIsChanging(false); }
@@ -98,7 +98,7 @@ const CollaborationSection = () => {
         if (id) {
             getRoomByProjectId(id as string);
         }
-    }, [id, paused]);
+    }, [id, live]);
 
     useEffect(() => {
         if (!socket || !id) return;
@@ -112,7 +112,7 @@ const CollaborationSection = () => {
 
     return (
         <div className="flex flex-row items-center justify-between w-full md:w-auto md:justify-start gap-x-3">
-            {hasRoom && !paused ? (
+            {hasRoom && live ? (
                 <div className="flex flex-row items-center justify-between w-full md:w-auto md:justify-start gap-x-3">
                     <div className="flex p-2 px-3 rounded-md bg-tertiary border border-white/10">
                         <p className="text-sm text-white font-medium">
@@ -145,15 +145,13 @@ const CollaborationSection = () => {
                                 Invite
                             </Button>
                             <RoomRequests roomID={roomId as string} />
-                            {!live && <Button size="sm" disabled={isChanging} onClick={() => handleCollaboration(true)}>Enable live editing</Button>}
-                            <Button size="sm" disabled={isChanging} onClick={() => handleCollaboration(false)}>Disable collaboration</Button>
                         </div>
                     )}
                 </div>
             ) : user?.id && user.id === ownerId ? (
                 <Button
                     disabled={isChanging}
-                    onClick={() => handleCollaboration(true)}
+                    onClick={handleCollaboration}
                     size="sm"
                     className="bg-gradient-to-r from-green-400 to-blue-500 hover:from-green-500 hover:to-blue-600 text-white shadow-lg shadow-green-500/20 transition-all active:scale-95"
                 >

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { AddressInfo } from "node:net";
 import { io as createClient, Socket as ClientSocket } from "socket.io-client";
 import { Server } from "socket.io";
+import { SocketEventPublisher } from "./SocketEventPublisher";
 import * as Y from "yjs";
 import redis from "../config/redis";
 import { EditorEvents } from "./events/EditorEvents";
@@ -59,7 +60,8 @@ interface SyncState {
 }
 
 test("Socket.io collaboration syncs concurrent edits and rejects a viewer update", async () => {
-    process.env.YJS_COLLABORATION_LAB_ENABLED = "true";
+    delete process.env.YJS_COLLABORATION_ENABLED;
+    delete process.env.YJS_COLLABORATION_LAB_ENABLED;
     const originalHgetall = redis.hgetall;
     const originalHset = redis.hset;
     const originalExpire = redis.expire;
@@ -133,10 +135,10 @@ test("Socket.io collaboration syncs concurrent edits and rejects a viewer update
         const address = httpServer.address() as AddressInfo;
         const url = `http://127.0.0.1:${address.port}`;
 
-        alice = await connectClient(url, "studentA");
+        alice = await connectClient(url, "teacher");
         bob = await connectClient(url, "studentB");
         const [aliceState, bobState] = await Promise.all([
-            joinAndSync(alice, "editor"),
+            joinAndSync(alice, "owner"),
             joinAndSync(bob, "editor"),
         ]);
 
@@ -206,4 +208,15 @@ test("Socket.io collaboration syncs concurrent edits and rejects a viewer update
         sharedDoc.destroy();
         redis.disconnect();
     }
+});
+
+
+test("enabling sharing notifies editors without removing room memberships", () => {
+    const events: unknown[] = [];
+    const publisher = new SocketEventPublisher();
+    publisher.attach({
+        to: () => ({ emit: (event: string, data: unknown) => events.push({ event, data }) }),
+    } as unknown as Server);
+    publisher.enableProjectSharing(projectId);
+    assert.deepEqual(events, [{ event: "project:collaboration-enabled", data: { projectId } }]);
 });
