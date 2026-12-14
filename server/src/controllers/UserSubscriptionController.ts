@@ -4,7 +4,6 @@ import {HttpError} from '../utils/HttpError';
 import {z} from 'zod';
 import { NextFunction, Request, Response } from "express";
 import { IUserSubscriptionService } from "../services/interface/IUserSubscriptionService";
-import { razorpayInstance } from "../config/razorpay";
 import { HttpStatusCode } from "../utils/httpStatusCodes";
 import { ApiResponse } from "../utils/ApiResponse";
 
@@ -48,7 +47,7 @@ export class UserSubscriptionController {
     subscribeToPlan = async (req: Request, res: Response, next: NextFunction) => {
         try {
             const {planId}=z.object({planId:z.string().regex(/^[a-f0-9]{24}$/i)}).parse(req.body);
-            const order=await billing.create(req.user.id,planId);
+            const order=await billing.create(req.user.id,planId,req.get('Idempotency-Key')||'');
             const response = new ApiResponse(HttpStatusCode.CREATED, order, "Payment order created")
             res.status(response.statusCode).json(response)
         } catch (error) {

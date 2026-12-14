@@ -2,7 +2,7 @@
 import { verifySubscriptionApi, subscribeToPlanApi, getUserSubscriptionApi, downgradeToFreePlanApi } from '@/apis/userSubscriptionApi';
 import { useMutationHook } from '@/hooks/useMutationHook';
 import { useUserStore } from '@/stores/userStore';
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner';
 import ConfirmationModal from './ConfirmationModal';
 import Loading from './Loading';
@@ -16,6 +16,11 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
   const setSubscription = useUserStore((state) => state.setSubscription)
 
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const paymentRequestKey = useRef<string | null>(null)
+  const startPayment = () => {
+    paymentRequestKey.current ??= crypto.randomUUID()
+    subscribe({ planId, idempotencyKey: paymentRequestKey.current })
+  }
 
   const { isLoading: subscriptionLoading, mutate: getSubscription } = useMutationHook(getUserSubscriptionApi, {
     onSuccess(res) {
@@ -54,6 +59,7 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
 
   const { isLoading: subscribing, mutate: subscribe } = useMutationHook(subscribeToPlanApi, {
     onSuccess(data) {
+      paymentRequestKey.current = null
       try {
         if (!user) return
         const razorpayKey = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
@@ -144,7 +150,7 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
     }
     // renewing
     if (userSubscription?.id === planId) {
-      subscribe({ planId })
+      startPayment()
 
       return
     }
@@ -157,11 +163,11 @@ const PaymentButton = ({ amount, currency, planId, planName }: PaymentBtnProps) 
       downgradeToFreePlan({ userId: user?.id })
       return
     }
-    subscribe({ planId })
+    startPayment()
   }
 
   const doPayment = () => {
-    subscribe({ planId })
+    startPayment()
   }
 
   useEffect(() => {

@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { razorpayInstance as razorpay } from '../config/razorpay';
 import { ENV } from '../config/env';
 import { BillingOrder } from '../models/BillingOrderModel';
+import { BillingRequest } from '../models/BillingRequestModel';
 import Payment from '../models/PaymentModel';
 import Subscription from '../models/SubscriptionModel';
 import UserSubscription from '../models/UserSubscriptionModel';
@@ -25,9 +26,13 @@ export function subscriptionChange(current: {
     return { planId: plan._id, startDate: active && String(current.planId) === String(plan._id) ? current.startDate : now, endDate: addMonth(active && String(current.planId) === String(plan._id) ? current.endDate! : now), nextPlan: null, cancelledDate: null, isActive: true };
 }
 export class BillingService {
-    async create(userId: string, planId: string) {
+    async create(userId: string, planId: string, idempotencyKey: string) {
+        if (!/^[a-zA-Z0-9_-]{16,128}$/.test(idempotencyKey))
+            throw new HttpError(400, 'A valid Idempotency-Key header is required');
         if (!mongoose.isValidObjectId(planId))
             throw new HttpError(400, 'Invalid plan');
+        const previous = await BillingRequest.findOne({ userId, idempotencyKey });
+        if (previous) return this.existingRequest(previous, planId);
         const plan = await Subscription.findOne({ _id: planId, isVisible: true });
         if (!plan || plan.pricePerMonth <= 0)
             throw new HttpError(400, 'Choose a paid available plan');
@@ -35,9 +40,31 @@ export class BillingService {
         if (sub.nextPlan)
             throw new HttpError(409, 'A plan change is already scheduled');
         const amount = Math.round(plan.pricePerMonth * 100);
-        const order = await razorpay.orders.create({ amount, currency: 'INR', receipt: crypto.randomUUID() });
-        await BillingOrder.create({ orderId: order.id, userId, planId, amount, currency: 'INR', entitlementSnapshot: plan.toObject() });
-        return { id: order.id, amount, currency: 'INR' };
+        let claim;
+        try {
+            claim = await BillingRequest.create({ userId, idempotencyKey, planId });
+        } catch (error) {
+            if ((error as { code?: number }).code !== 11000) throw error;
+            const existing = await BillingRequest.findOne({ userId, idempotencyKey });
+            if (!existing) throw new HttpError(409, 'Payment request is being created; retry shortly');
+            return this.existingRequest(existing, planId);
+        }
+        try {
+            const order = await razorpay.orders.create({ amount, currency: 'INR', receipt: crypto.randomUUID() });
+            await BillingOrder.create({ orderId: order.id, userId, planId, amount, currency: 'INR', entitlementSnapshot: plan.toObject() });
+            await BillingRequest.updateOne({ _id: claim._id }, { $set: { orderId: order.id, amount, currency: 'INR' } });
+            return { id: order.id, amount, currency: 'INR' };
+        } catch (error) {
+            await BillingRequest.deleteOne({ _id: claim._id, orderId: { $exists: false } });
+            throw error;
+        }
+    }
+    private existingRequest(request: { planId: string; orderId?: string; amount?: number; currency?: string }, planId: string) {
+        if (request.planId !== planId)
+            throw new HttpError(409, 'Idempotency key was already used for another plan');
+        if (!request.orderId || request.amount === undefined || !request.currency)
+            throw new HttpError(409, 'Payment request is being created; retry shortly');
+        return { id: request.orderId, amount: request.amount, currency: request.currency };
     }
     async verify(userId: string, orderId: string, paymentId: string, signature: string) {
         const order = await BillingOrder.findOne({ orderId, userId });

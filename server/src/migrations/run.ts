@@ -3,9 +3,11 @@ import mongoose from 'mongoose';
 import type { Db } from 'mongodb';
 import { ENV } from '../config/env';
 import { migrateSubscriptions } from '../services/subscriptionMigration';
+import { BillingRequest } from '../models/BillingRequestModel';
 
 const migrations = [
     { version: '001-subscriptions', run: migrateSubscriptions },
+    { version: '002-billing-idempotency', run: async () => { await BillingRequest.createIndexes(); } },
 ];
 
 const lockId = 'database-migrations';

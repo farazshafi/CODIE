@@ -13,9 +13,9 @@ export const getUserSubscriptionApi = async (userId: string) => {
 
 }
 
-export const subscribeToPlanApi = async (data: { planId: string }) => {
+export const subscribeToPlanApi = async (data: { planId: string; idempotencyKey: string }) => {
     try {
-        const response = await API.post(`${BASE_URL}subscribe`, data)
+        const response = await API.post(`${BASE_URL}subscribe`, { planId: data.planId }, { headers: { 'Idempotency-Key': data.idempotencyKey } })
         return response.data
     } catch (error) {
         console.log("Error while getting user subscription", error)

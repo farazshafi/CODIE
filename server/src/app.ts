@@ -8,7 +8,7 @@ import projectRouter from "./routes/projectRouter";
 import roomRouter from "./routes/roomRouter";
 import { errorHandler } from "./middlewares/errorHandler";
 import requestRouter from "./routes/requestRouter";
-import cookieParser from "cookie-parser"
+import cookieParser from "cookie-parser";
 import colors from 'colors';
 import invitationRouter from "./routes/invitationRouter";
 import adminRouter from "./routes/adminRouter";
@@ -65,7 +65,7 @@ const allowedOrigins = getAllowedOrigins();
 const corsOptions: cors.CorsOptions = {
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Origin", "X-Requested-With", "Content-Type", "Accept", "Authorization", "authorization"],
+  allowedHeaders: ["Origin", "X-Requested-With", "Content-Type", "Accept", "Authorization", "authorization", "Idempotency-Key"],
   origin: (origin, callback) => {
     if (isOriginAllowed(origin)) {
       callback(null, true);
